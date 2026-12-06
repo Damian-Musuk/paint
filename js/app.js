@@ -1,0 +1,517 @@
+import { PAINTS, PAINT_RGB, describeRecipe } from './lib/mixing.js';
+import { hex, rgbToLab } from './lib/color.js';
+import { lightToDark, move, numberOf } from './lib/order.js';
+
+const $ = (sel) => document.querySelector(sel);
+const PREVIEW_SIZE = 360;
+const FULL_SIZE = 800;
+
+// ---------- routing ----------
+function route() {
+  const make = location.hash.startsWith('#/make');
+  $('#home').hidden = make;
+  $('#make').hidden = !make;
+}
+if (/OculusBrowser|Quest/i.test(navigator.userAgent) && !location.hash) location.hash = '#/make';
+addEventListener('hashchange', route);
+route();
+
+// ---------- state ----------
+const settings = JSON.parse(localStorage.getItem('pbn-settings') || '{"hand":"right"}');
+const pictures = [];
+let current = null;
+let mode = 'numbers';
+
+const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+let jobId = 0;
+const pending = new Map();
+worker.onmessage = (e) => {
+  const cb = pending.get(e.data.id);
+  pending.delete(e.data.id);
+  if (cb) cb(e.data.result);
+};
+function run(pic, size, recipes) {
+  const img = scaled(pic.bitmap, size);
+  const id = ++jobId;
+  pic.job = id;
+  return new Promise((resolve) => {
+    pending.set(id, (r) => resolve(pic.job === id ? r : null));
+    worker.postMessage({ id, rgba: img.data, w: img.width, h: img.height, colours: pic.colours, recipes }, [img.data.buffer]);
+  });
+}
+
+function scaled(bitmap, max) {
+  const s = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
+  const w = Math.max(1, Math.round(bitmap.width * s)), h = Math.max(1, Math.round(bitmap.height * s));
+  const c = new OffscreenCanvas(w, h);
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, 0, 0, w, h);
+  return ctx.getImageData(0, 0, w, h);
+}
+
+// ---------- pictures ----------
+async function addFiles(files) {
+  for (const file of files) {
+    if (!file.type.startsWith('image/')) continue;
+    try {
+      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      addPicture(file.name.replace(/\.[^.]+$/, ''), bitmap, URL.createObjectURL(file));
+    } catch {
+      setStatus(`Could not open ${file.name}`);
+    }
+  }
+}
+
+function addPicture(name, bitmap, thumb) {
+  const pic = { id: String(Date.now() + Math.random()), name, bitmap, thumb, colours: 12, order: null, result: null, selected: null };
+  pictures.push(pic);
+  renderList();
+  select(pic);
+}
+
+function renderList() {
+  const ul = $('#pictures');
+  ul.replaceChildren(...pictures.map((p) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.setAttribute('aria-current', String(p === current));
+    const img = new Image(); img.src = p.thumb; img.alt = '';
+    const span = document.createElement('span'); span.textContent = p.name;
+    b.append(img, span);
+    b.onclick = () => select(p);
+    li.append(b);
+    return li;
+  }));
+}
+
+function select(pic) {
+  current = pic;
+  $('#work').hidden = false;
+  $('#count').value = pic.colours;
+  $('#count-out').textContent = pic.colours;
+  renderList();
+  if (pic.result) renderAll(); else rebuild(true);
+}
+
+async function rebuild(full) {
+  const pic = current;
+  if (!pic) return;
+  setStatus(full ? 'Making your picture…' : 'Previewing…');
+  const r = await run(pic, full ? FULL_SIZE : PREVIEW_SIZE, full);
+  if (!r) return; // a newer request replaced this one
+  pic.result = r;
+  // A new colour count means new colours: start from light to dark unless the user
+  // has already arranged this exact set.
+  if (!full || !pic.orderEdited || !pic.order || pic.order.length !== r.palette.length) {
+    pic.order = lightToDark(r.palette);
+    pic.orderEdited = false;
+    pic.selected = null;
+  }
+  buildFill(r);
+  setStatus(full ? `${r.palette.length} colours · ${r.regions.length} areas · ${r.ms} ms` : 'Preview');
+  if (current === pic) renderAll();
+}
+
+// ---------- drawing ----------
+function buildFill(r) {
+  const c = new OffscreenCanvas(r.w, r.h);
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(r.w, r.h);
+  for (let i = 0; i < r.labels.length; i++) {
+    const p = r.palette[r.labels[i]];
+    img.data[i * 4] = p[0]; img.data[i * 4 + 1] = p[1]; img.data[i * 4 + 2] = p[2]; img.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  r.fill = c;
+  r.masks = new Map();
+}
+
+function maskFor(r, colour) {
+  if (r.masks.has(colour)) return r.masks.get(colour);
+  const c = new OffscreenCanvas(r.w, r.h);
+  const ctx = c.getContext('2d');
+  const img = ctx.createImageData(r.w, r.h);
+  const [R, G, B] = r.palette[colour];
+  for (let i = 0; i < r.labels.length; i++) {
+    if (r.labels[i] !== colour) continue;
+    img.data[i * 4] = R; img.data[i * 4 + 1] = G; img.data[i * 4 + 2] = B; img.data[i * 4 + 3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+  r.masks.set(colour, c);
+  return c;
+}
+
+function textColour(rgb) {
+  return rgbToLab(rgb[0], rgb[1], rgb[2])[0] > 60 ? '#1f1d1a' : '#ffffff';
+}
+
+// Draw the picture at a given scale (canvas pixels per working pixel).
+function draw(ctx, pic, scale, viewMode, selected) {
+  const r = pic.result;
+  const W = r.w * scale, H = r.h * scale;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  if (viewMode === 'original') {
+    ctx.imageSmoothingEnabled = true;
+    ctx.drawImage(pic.bitmap, 0, 0, W, H);
+    ctx.restore();
+    return;
+  }
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, W, H);
+  if (viewMode === 'colour') ctx.drawImage(r.fill, 0, 0, W, H);
+  if (selected != null) {
+    if (viewMode === 'colour') { ctx.fillStyle = 'rgba(20,18,16,.6)'; ctx.fillRect(0, 0, W, H); }
+    ctx.shadowColor = 'rgba(255,255,255,.9)';
+    ctx.shadowBlur = 6 * scale;
+    ctx.drawImage(maskFor(r, selected), 0, 0, W, H);
+    ctx.shadowBlur = 0;
+  }
+  // outlines
+  ctx.beginPath();
+  const e = r.edges;
+  for (let i = 0; i < e.length; i += 4) {
+    ctx.moveTo(e[i] * scale, e[i + 1] * scale);
+    ctx.lineTo(e[i + 2] * scale, e[i + 3] * scale);
+  }
+  ctx.lineWidth = Math.max(1, scale * 0.55);
+  ctx.strokeStyle = viewMode === 'colour' ? 'rgba(0,0,0,.35)' : '#8d877e';
+  ctx.stroke();
+  ctx.strokeRect(0, 0, W, H);
+  // numbers
+  const nums = numberOf(pic.order);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  for (const g of r.regions) {
+    const size = Math.min(26 * scale / 2, Math.max(7, g.radius * scale * 1.15));
+    const sel = g.colour === selected;
+    ctx.font = `${sel ? 700 : 500} ${size}px system-ui, sans-serif`;
+    if (viewMode === 'colour' || sel) ctx.fillStyle = textColour(r.palette[g.colour]);
+    else ctx.fillStyle = selected != null ? '#b9b3aa' : '#4a463f';
+    ctx.fillText(String(nums[g.colour]), g.x * scale, g.y * scale + size * 0.04);
+  }
+  ctx.restore();
+}
+
+function renderCanvas() {
+  const pic = current, r = pic?.result;
+  if (!r) return;
+  const canvas = $('#canvas');
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = canvas.parentElement.clientWidth;
+  const scale = (cssW * dpr) / r.w;
+  canvas.width = Math.round(r.w * scale);
+  canvas.height = Math.round(r.h * scale);
+  draw(canvas.getContext('2d'), pic, scale, mode, pic.selected);
+}
+
+// ---------- ring palette ----------
+const NS = 'http://www.w3.org/2000/svg';
+function el(name, attrs = {}, parent) {
+  const n = document.createElementNS(NS, name);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (parent) parent.append(n);
+  return n;
+}
+
+function renderRing() {
+  const pic = current, r = pic.result;
+  const svg = $('#ring');
+  const k = pic.order.length, C = 180, R = 150;
+  const chipR = Math.min(20, (Math.PI * R / k) * 0.82);
+  const selPos = pic.selected == null ? 0 : pic.order.indexOf(pic.selected);
+  let chips = svg.querySelector('.chips');
+  if (!chips || chips.childElementCount !== k) {
+    svg.replaceChildren();
+    el('circle', { cx: C, cy: C, r: R, fill: 'none', stroke: '#e2dcd2', 'stroke-width': chipR * 2 + 8 }, svg);
+    // paint arc: the five tubes, on the side away from the brush hand
+    const paints = el('g', { class: 'paints' }, svg);
+    PAINTS.forEach((p, i) => {
+      const a = (Math.PI / 180) * (120 + i * 30);
+      el('circle', { cx: 0, cy: 0, r: 14, fill: hex(PAINT_RGB[p.id]), stroke: 'rgba(0,0,0,.3)', 'data-a': a }, paints);
+    });
+    const centre = el('g', { class: 'centre' }, svg);
+    el('circle', { cx: C, cy: C, r: 54, fill: '#fff', stroke: 'rgba(0,0,0,.25)', class: 'target' }, centre);
+    el('text', { x: C, y: C + 9, 'text-anchor': 'middle', 'font-size': 28, 'font-weight': 700, class: 'target-num' }, centre);
+    chips = el('g', { class: 'chips' }, svg);
+    for (let i = 0; i < k; i++) {
+      const g = el('g', { class: 'chip', tabindex: 0, role: 'button' }, chips);
+      el('circle', { r: chipR, stroke: 'rgba(0,0,0,.3)' }, g);
+      el('text', { 'text-anchor': 'middle', y: chipR * 0.34, 'font-size': Math.max(9, chipR * 0.9) }, g);
+      g.addEventListener('click', () => choose(Number(g.dataset.colour)));
+      g.addEventListener('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); choose(Number(g.dataset.colour)); } });
+    }
+  }
+  // paint arc on the left for right-handed painters (palette in left hand), mirrored for left-handed
+  const flip = settings.hand === 'left' ? -1 : 1;
+  svg.querySelectorAll('.paints circle').forEach((c) => {
+    const a = Number(c.dataset.a);
+    c.setAttribute('cx', C + flip * Math.cos(a) * 92);
+    c.setAttribute('cy', C + Math.sin(a) * 92);
+  });
+  [...chips.children].forEach((g, pos) => {
+    const colour = pic.order[pos];
+    const a = -Math.PI / 2 + ((pos - selPos) * 2 * Math.PI) / k;
+    g.dataset.colour = colour;
+    g.style.transform = `translate(${C + Math.cos(a) * R}px, ${C + Math.sin(a) * R}px)`;
+    const rgb = r.palette[colour];
+    const circ = g.querySelector('circle');
+    circ.setAttribute('fill', hex(rgb));
+    circ.setAttribute('stroke-width', colour === pic.selected ? 4 : 1);
+    circ.setAttribute('stroke', colour === pic.selected ? '#1f1d1a' : 'rgba(0,0,0,.3)');
+    const t = g.querySelector('text');
+    t.textContent = pos + 1;
+    t.setAttribute('fill', textColour(rgb));
+    g.setAttribute('aria-label', `Colour ${pos + 1}`);
+  });
+  const target = svg.querySelector('.target'), num = svg.querySelector('.target-num');
+  if (pic.selected == null) {
+    target.setAttribute('fill', '#fff'); num.textContent = '';
+  } else {
+    const rgb = r.palette[pic.selected];
+    target.setAttribute('fill', hex(rgb));
+    num.textContent = pic.order.indexOf(pic.selected) + 1;
+    num.setAttribute('fill', textColour(rgb));
+  }
+}
+
+function renderRecipe() {
+  const pic = current, r = pic.result, box = $('#recipe');
+  if (pic.selected == null) {
+    $('#working').textContent = 'Tap a number';
+    box.textContent = 'Each colour shows its mixing recipe here.';
+    return;
+  }
+  const n = pic.order.indexOf(pic.selected) + 1;
+  $('#working').textContent = `Working on ${n}`;
+  const rec = r.recipes?.[pic.selected];
+  if (!rec) { box.textContent = 'Working out the recipe…'; return; }
+  box.replaceChildren();
+  const p = document.createElement('div');
+  p.textContent = describeRecipe(rec.percents);
+  const mix = document.createElement('div');
+  mix.className = 'mix';
+  mix.innerHTML = `<span class="dot" style="background:${hex(r.palette[pic.selected])}"></span> target
+    <span class="dot" style="background:${hex(rec.mixed)}"></span> this mix should look like`;
+  box.append(p, mix);
+  if (rec.deltaE > 10) {
+    const w = document.createElement('div');
+    w.className = 'warn';
+    w.textContent = 'This is the closest these five paints get. A brighter colour needs another paint, such as magenta for purples.';
+    box.append(w);
+  }
+}
+
+function renderKey() {
+  const pic = current, r = pic.result;
+  const ol = $('#key');
+  ol.replaceChildren(...pic.order.map((colour, pos) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    b.setAttribute('aria-pressed', String(colour === pic.selected));
+    const sw = document.createElement('span');
+    sw.className = 'sw';
+    sw.style.background = hex(r.palette[colour]);
+    sw.style.color = textColour(r.palette[colour]);
+    sw.textContent = pos + 1;
+    const txt = document.createElement('span');
+    const rec = r.recipes?.[colour];
+    txt.textContent = rec ? describeRecipe(rec.percents) : '…';
+    const small = document.createElement('small');
+    small.textContent = `${Math.max(1, Math.round(r.area[colour] * 100))}% of the picture`;
+    txt.append(small);
+    b.append(sw, txt);
+    b.onclick = () => choose(colour);
+    li.append(b);
+    return li;
+  }));
+}
+
+function renderAll() {
+  renderCanvas();
+  renderRing();
+  renderRecipe();
+  renderKey();
+}
+
+// ---------- choosing a number ----------
+let audio;
+function click() {
+  try {
+    audio = audio || new AudioContext();
+    const o = audio.createOscillator(), g = audio.createGain();
+    o.frequency.value = 1800;
+    g.gain.setValueAtTime(0.15, audio.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + 0.05);
+    o.connect(g).connect(audio.destination);
+    o.start(); o.stop(audio.currentTime + 0.06);
+  } catch { /* sound is optional */ }
+}
+
+function choose(colour) {
+  const pic = current;
+  pic.selected = pic.selected === colour ? null : colour;
+  click();
+  const centre = $('#ring .centre');
+  centre?.classList.remove('flash');
+  void centre?.getBoundingClientRect();
+  centre?.classList.add('flash');
+  renderAll();
+}
+
+$('#canvas').addEventListener('click', (ev) => {
+  const r = current?.result;
+  if (!r || mode === 'original') return;
+  const rect = ev.currentTarget.getBoundingClientRect();
+  const x = Math.floor(((ev.clientX - rect.left) / rect.width) * r.w);
+  const y = Math.floor(((ev.clientY - rect.top) / rect.height) * r.h);
+  if (x < 0 || y < 0 || x >= r.w || y >= r.h) return;
+  choose(r.labels[y * r.w + x]);
+});
+
+// ---------- controls ----------
+let previewTimer;
+$('#count').addEventListener('input', (e) => {
+  current.colours = Number(e.target.value);
+  $('#count-out').textContent = current.colours;
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => rebuild(false), 60);
+});
+$('#count').addEventListener('change', () => { clearTimeout(previewTimer); rebuild(true); });
+
+document.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('click', () => {
+  mode = b.dataset.mode;
+  document.querySelectorAll('[role="tab"]').forEach((t) => t.setAttribute('aria-selected', String(t === b)));
+  renderCanvas();
+}));
+
+document.querySelectorAll('input[name="hand"]').forEach((i) => {
+  i.checked = i.value === settings.hand;
+  i.addEventListener('change', () => {
+    settings.hand = i.value;
+    localStorage.setItem('pbn-settings', JSON.stringify(settings));
+    if (current?.result) renderRing();
+  });
+});
+
+$('#paint-dots').innerHTML = PAINTS.map((p) => `<span class="dot" title="${p.name}" style="background:${hex(PAINT_RGB[p.id])}"></span>`).join('');
+
+$('#file').addEventListener('change', (e) => { addFiles(e.target.files); e.target.value = ''; });
+const drop = $('#drop');
+drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+drop.addEventListener('drop', (e) => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
+
+$('#sample').addEventListener('click', async () => {
+  const c = new OffscreenCanvas(900, 600);
+  const ctx = c.getContext('2d');
+  const sky = ctx.createLinearGradient(0, 0, 0, 380);
+  sky.addColorStop(0, '#2b4a8b'); sky.addColorStop(0.55, '#e98a5a'); sky.addColorStop(1, '#f6d27a');
+  ctx.fillStyle = sky; ctx.fillRect(0, 0, 900, 600);
+  ctx.fillStyle = '#fff1b8'; ctx.beginPath(); ctx.arc(620, 330, 70, 0, Math.PI * 2); ctx.fill();
+  const hill = (y, col, amp, ph) => {
+    ctx.fillStyle = col; ctx.beginPath(); ctx.moveTo(0, 600);
+    for (let x = 0; x <= 900; x += 10) ctx.lineTo(x, y + Math.sin(x / 140 + ph) * amp + Math.sin(x / 47) * amp * 0.2);
+    ctx.lineTo(900, 600); ctx.fill();
+  };
+  hill(380, '#6b5b8c', 40, 1); hill(430, '#3f6b4a', 30, 3); hill(500, '#28462f', 25, 5);
+  ctx.fillStyle = '#3a2a1e'; ctx.fillRect(170, 380, 18, 140);
+  ctx.fillStyle = '#2f5a2c'; ctx.beginPath(); ctx.arc(179, 360, 70, 0, Math.PI * 2); ctx.fill();
+  const blob = await c.convertToBlob();
+  addPicture('Sunset sample', await createImageBitmap(blob), URL.createObjectURL(blob));
+});
+
+// ---------- colour order ----------
+const dialog = $('#order-dialog');
+function renderStrip() {
+  const r = current.result;
+  $('#strip').replaceChildren(...current.order.map((colour, pos) => {
+    const d = document.createElement('div');
+    d.className = 'swatch';
+    d.style.background = hex(r.palette[colour]);
+    d.style.color = textColour(r.palette[colour]);
+    d.textContent = pos + 1;
+    d.dataset.pos = pos;
+    d.addEventListener('pointerdown', startDrag);
+    return d;
+  }));
+}
+function startDrag(ev) {
+  const sw = ev.currentTarget;
+  sw.setPointerCapture(ev.pointerId);
+  sw.classList.add('dragging');
+  let from = Number(sw.dataset.pos);
+  const onMove = (e) => {
+    const items = [...$('#strip').children];
+    const to = items.findIndex((it) => { const b = it.getBoundingClientRect(); return e.clientX < b.left + b.width / 2; });
+    const target = to === -1 ? items.length - 1 : (to > from ? to - 1 : to);
+    if (target !== from && target >= 0) {
+      current.order = move(current.order, from, target);
+      current.orderEdited = true;
+      from = target;
+      renderStrip();
+      const moved = $('#strip').children[from];
+      moved.classList.add('dragging');
+      moved.setPointerCapture(e.pointerId);
+      moved.addEventListener('pointermove', onMove);
+      moved.addEventListener('pointerup', onUp, { once: true });
+      moved.addEventListener('pointercancel', onUp, { once: true });
+    }
+  };
+  const onUp = () => {
+    $('#strip').querySelectorAll('.dragging').forEach((n) => n.classList.remove('dragging'));
+    renderAll();
+  };
+  sw.addEventListener('pointermove', onMove);
+  sw.addEventListener('pointerup', onUp, { once: true });
+  sw.addEventListener('pointercancel', onUp, { once: true });
+}
+$('#edit-order').addEventListener('click', () => { if (!current?.result) return; renderStrip(); dialog.showModal(); });
+$('#sort-light').addEventListener('click', () => { current.order = lightToDark(current.result.palette); current.orderEdited = true; renderStrip(); renderAll(); });
+$('#sort-area').addEventListener('click', () => {
+  const a = current.result.area;
+  current.order = a.map((_, i) => i).sort((p, q) => a[q] - a[p]);
+  current.orderEdited = true;
+  renderStrip(); renderAll();
+});
+$('#order-done').addEventListener('click', () => { dialog.close(); renderAll(); });
+
+// ---------- download ----------
+$('#download').addEventListener('click', async () => {
+  const pic = current, r = pic?.result;
+  if (!r) return;
+  const scale = 3200 / Math.max(r.w, r.h);
+  const W = Math.round(r.w * scale), H = Math.round(r.h * scale);
+  const cols = 3, rowH = 70, keyH = Math.ceil(pic.order.length / cols) * rowH + 40;
+  const c = new OffscreenCanvas(W, H + keyH);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H + keyH);
+  draw(ctx, pic, scale, 'numbers', null);
+  ctx.font = '600 28px system-ui, sans-serif';
+  ctx.textBaseline = 'middle';
+  const colW = W / cols;
+  pic.order.forEach((colour, pos) => {
+    const x = (pos % cols) * colW + 20, y = H + 30 + Math.floor(pos / cols) * rowH;
+    ctx.fillStyle = hex(r.palette[colour]);
+    ctx.fillRect(x, y, 50, 50);
+    ctx.strokeStyle = '#999'; ctx.strokeRect(x, y, 50, 50);
+    ctx.fillStyle = textColour(r.palette[colour]);
+    ctx.textAlign = 'center'; ctx.fillText(pos + 1, x + 25, y + 26);
+    ctx.fillStyle = '#222'; ctx.textAlign = 'left';
+    ctx.font = '22px system-ui, sans-serif';
+    const rec = r.recipes?.[colour];
+    ctx.fillText(rec ? describeRecipe(rec.percents).split(' ≈ ')[0] : '', x + 64, y + 26, colW - 90);
+    ctx.font = '600 28px system-ui, sans-serif';
+  });
+  const blob = await c.convertToBlob({ type: 'image/png' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${pic.name} - paint by numbers.png`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+
+function setStatus(t) { $('#status').textContent = t; }
+let resizeTimer;
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderCanvas, 100); });
