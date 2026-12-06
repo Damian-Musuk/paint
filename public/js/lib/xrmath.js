@@ -114,7 +114,7 @@ export function rimProblem(touches, p) {
     const c = circleFrom3(touches[0], touches[1], p);
     if (!c) return 'Those points are almost in a line. Touch a point further round the edge.';
     if (c.radius < 0.05) return 'That palette would be smaller than 10 cm across. Touch the outer edge.';
-    if (c.radius > 0.4) return 'That palette would be bigger than 80 cm across. Spread the points round the edge.';
+    if (c.radius > 0.25) return `That palette would be ${Math.round(c.radius * 200)} cm across. Touch the outer edge, with the points spread round it.`;
   }
   return '';
 }
