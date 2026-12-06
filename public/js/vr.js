@@ -320,8 +320,24 @@ export async function startVR(opts) {
     m.position.set(...p);
     markers.add(m);
     dwell.reset();
+    if (state.corners.length === 1) moveInfoBeside(p);
     if (state.corners.length === 4) finishAlign(false);
     info.redraw();
+  }
+
+  // After the first (top-left) corner, bring the line-up panel beside the canvas: just
+  // left of that corner and a little toward the painter, so it is in view while touching
+  // the others but never over the canvas.
+  function moveInfoBeside(corner) {
+    const head = xrCamera().getWorldPosition(new THREE.Vector3());
+    const c = new THREE.Vector3(...corner);
+    const toHead = head.clone().sub(c); toHead.y = 0;
+    if (toHead.lengthSq() < 1e-6) return;
+    toHead.normalize();
+    const left = new THREE.Vector3(-toHead.z, 0, toHead.x); // left as seen by the painter
+    info.mesh.position.copy(c).addScaledVector(left, 0.08 + info.w / 2).addScaledVector(toHead, 0.12);
+    info.mesh.position.y = c.y - info.h / 2;
+    info.mesh.lookAt(head.x, info.mesh.position.y, head.z);
   }
 
   function undoCorner() {
