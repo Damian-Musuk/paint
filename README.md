@@ -1,8 +1,8 @@
 # AR Paint by Numbers
 
-Turns any photo into a paint-by-numbers guide with mixing recipes for red, yellow, blue, black and white acrylics. A Meta Quest 3 will later overlay the guide on a real canvas (see the spec).
+Turns any photo into a paint-by-numbers guide with mixing recipes for red, yellow, blue, black and white acrylics. A Meta Quest 3 overlays the guide on a real canvas, with a ring palette round the real palette.
 
-Done so far: **phase 1, website basics**, **phase 2, profiles** and **phase 3, Quest VR**.
+Done so far: **phase 1, website basics**, **phase 2, profiles**, **phase 3, Quest VR** and **phase 4, hand palette**.
 
 Phase 1, testable on any computer:
 
@@ -34,6 +34,16 @@ Phase 3, Quest VR (Quest Browser, passthrough, hand tracking or controllers):
 - **Use a kit's colour key**: for a store-bought kit, crop its reference picture to the painted area and tap the key's swatches in order. The picture is then split into exactly the kit's colours with the kit's numbers, so highlights match the printed canvas
 - **Import a kit you own**: choose the photo of the kit's colour scheme (the printed picture with its numbered swatches), mark the swatches, then add a photo of the blank printed canvas and drag its four corners into place. The canvas lines are traced (`public/js/lib/canvasimport.js`), so every printed area becomes one area with its own outline, and each area takes the kit number nearest its colour in the scheme. The scheme is fitted to the canvas automatically (overall scale and shift, then a small local shift per part of the picture). Where a number comes out wrong, **Fix numbers** lets you pick the right number and tap the area; fixes are saved with the kit. The canvas photo is stored in R2 (`PUT/GET /api/pictures/:id/canvas`).
 
+Phase 4, hand palette (Quest):
+
+- **Fit the palette**: after lining up the canvas, hold the real palette in the other hand and touch its outer edge at 3 points (hold still, or pull a controller trigger). A ring of numbers then sits just outside the palette's rim and follows it. Touches are kept relative to the palette hand's wrist, so the palette may move between them; if that hand is out of sight the ring is pinned where the palette is
+- **Tap a number on the ring** with the brush fingertip: a click, a flash, and the ring eases round so that number sits at the top. The recipe card above the ring shows the parts and a mixing tip; inside the ring are the five paints (on the side away from the brush hand) with each one's share, a target swatch, and a dashed mixing space
+- **Pin to table** keeps the ring where it is; **Hold palette** attaches it to the hand again. The ring follows the hand smoothly and stays put while tracking drops out
+- **Fine-tune** the picture or the palette: arrows move 2 mm, ⟲ ⟳ turn, − + resize
+- **Edit order** on the ring: tap a number, then the place to move it to; saved to the profile
+- **Swap hands** for left-handed painting (also saved as the profile's hand setting)
+- **Remembered setup**: the canvas line-up is kept as a persistent anchor on the headset, and its id saved with the picture (`alignment` = `{ v: 2, anchor, width, height }`). Next time the picture appears where it was, with a quick check: Looks right, Fine-tune or Line up again. The palette fit is kept on the headset (localStorage, plus an anchor when pinned). Quest Browser keeps 8 anchors per site, so the least recently used are freed. Not in private browsing
+
 The picture maker still works without logging in; pictures then stay on the device, and are saved to the profile on login.
 
 ## How it works
@@ -47,8 +57,8 @@ The picture maker still works without logging in; pictures then stay on the devi
 | `public/js/worker.js` | runs the pipeline off the main thread |
 | `public/js/app.js` | the page |
 | `public/js/camera.js` | progress photos from the camera |
-| `public/js/vr.js` | the Quest view: lining up, number panel, highlights |
-| `public/js/lib/xrmath.js` | canvas rectangle from four corners, fingertip presses |
+| `public/js/vr.js` | the Quest view: lining up, number panel, highlights, hand palette, remembered setup |
+| `public/js/lib/xrmath.js` | canvas rectangle from four corners, fingertip presses, palette circle from three rim touches, ring layout |
 | `public/vendor/three/` | three.js r187 (MIT), for the VR view |
 | `src/worker.js` | the API: profiles, login, pictures, photos |
 | `src/schema.js` | database tables (Cloudflare D1), created by the Worker on first use |

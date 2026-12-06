@@ -146,7 +146,7 @@ async function loadProfilePictures() {
     pictures.push({
       id: sp.id, serverId: sp.id, name: sp.name, bitmap: null, thumb: sp.imageUrl, colours: sp.colours,
       savedOrder: sp.order, savedColour: sp.lastColour, status: sp.status, photoCount: sp.photoCount, kit: sp.kit,
-      canvasUrl: sp.canvasUrl, canvasVersion: sp.canvasUrl,
+      canvasUrl: sp.canvasUrl, canvasVersion: sp.canvasUrl, alignment: sp.alignment,
       order: null, result: null, selected: null,
     });
   }
@@ -650,16 +650,18 @@ document.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('cli
   renderCanvas();
 }));
 
+async function setHand(side) {
+  settings.hand = side;
+  localStorage.setItem('pbn-settings', JSON.stringify(settings));
+  document.querySelectorAll('input[name="hand"]').forEach((i) => { i.checked = i.value === side; });
+  if (current?.result) renderRing();
+  if (profile?.access === 'email') {
+    try { await api.updateMe({ hand: side }); } catch (e) { setStatus(e.message); }
+  }
+}
 document.querySelectorAll('input[name="hand"]').forEach((i) => {
   i.checked = i.value === settings.hand;
-  i.addEventListener('change', async () => {
-    settings.hand = i.value;
-    localStorage.setItem('pbn-settings', JSON.stringify(settings));
-    if (current?.result) renderRing();
-    if (profile?.access === 'email') {
-      try { await api.updateMe({ hand: i.value }); } catch (e) { setStatus(e.message); }
-    }
-  });
+  i.addEventListener('change', () => setHand(i.value));
 });
 
 $('#paint-dots').innerHTML = PAINTS.map((p) => `<span class="dot" title="${p.name}" style="background:${hex(PAINT_RGB[p.id])}"></span>`).join('');
@@ -1290,6 +1292,8 @@ $('#enter-vr').addEventListener('click', async () => {
       selected: pic.selected,
       isKit: !!pic.kit,
       hand: settings.hand,
+      recipes: pic.result.recipes,
+      alignment: pic.alignment?.v === 2 ? pic.alignment : null,
       click,
       describe: (colour) => {
         const rec = pic.result.recipes?.[colour];
@@ -1306,6 +1310,16 @@ $('#enter-vr').addEventListener('click', async () => {
         }
         if (current === pic) renderAll();
       },
+      onAligned: (alignment) => {
+        pic.alignment = alignment;
+        save(pic, { alignment }, 0);
+      },
+      onOrder: (order) => {
+        pic.order = order;
+        save(pic, { order }, 0);
+        if (current === pic) renderAll();
+      },
+      onHand: (side) => setHand(side),
       onExit: () => { vr = null; setStatus('Back from VR.'); },
     });
   } catch (e) {
