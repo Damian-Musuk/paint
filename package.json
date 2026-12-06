@@ -5,8 +5,6 @@
   "scripts": {
     "test": "node --test --no-warnings tests/*.test.mjs",
     "dev": "npx wrangler dev",
-    "db:migrate": "npx wrangler d1 migrations apply paint --remote",
-    "db:migrate:local": "npx wrangler d1 migrations apply paint --local",
     "deploy": "npx wrangler deploy"
   }
 }
