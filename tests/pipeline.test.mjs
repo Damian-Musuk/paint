@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { makePaintByNumbers } from '../js/lib/pipeline.js';
-import { lightToDark, move, numberOf } from '../js/lib/order.js';
+import { makePaintByNumbers } from '../public/js/lib/pipeline.js';
+import { lightToDark, move, numberOf } from '../public/js/lib/order.js';
 
 function synthetic(w, h) {
   // Left half red, right half blue, a yellow circle in the middle, plus noise.

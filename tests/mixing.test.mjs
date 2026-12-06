@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findRecipe, describeRecipe, mixRgb, PAINTS, PAINT_RGB } from '../js/lib/mixing.js';
-import { rgbToLab } from '../js/lib/color.js';
+import { findRecipe, describeRecipe, mixRgb, PAINTS, PAINT_RGB } from '../public/js/lib/mixing.js';
+import { rgbToLab } from '../public/js/lib/color.js';
 
 const idx = (id) => PAINTS.findIndex((p) => p.id === id);
 
