@@ -264,11 +264,26 @@ export async function startVR(opts) {
       const [R, G, B] = r.palette[sel];
       for (let i = 0; i < r.labels.length; i++) {
         if (r.labels[i] === sel) { img.data[i * 4] = R; img.data[i * 4 + 1] = G; img.data[i * 4 + 2] = B; img.data[i * 4 + 3] = 150; }
-        else if (state.dim) img.data[i * 4 + 3] = 120;
+        else if (state.dim) img.data[i * 4 + 3] = 140;
       }
       sctx.putImageData(img, 0, 0);
       c.imageSmoothingEnabled = false;
       c.drawImage(small, 0, 0, overlayCanvas.width, overlayCanvas.height);
+      // A bright edge round the chosen areas, so they stand out even when the paint is
+      // pale (white on a white canvas is otherwise nearly invisible).
+      const s = scaleUp, w = r.w, h = r.h, L = r.labels;
+      c.beginPath();
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const i = y * w + x, a = L[i] === sel;
+          if (x + 1 < w && a !== (L[i + 1] === sel)) { c.moveTo((x + 1) * s, y * s); c.lineTo((x + 1) * s, (y + 1) * s); }
+          if (y + 1 < h && a !== (L[i + w] === sel)) { c.moveTo(x * s, (y + 1) * s); c.lineTo((x + 1) * s, (y + 1) * s); }
+          if (a && (x === 0 || x === w - 1 || y === 0 || y === h - 1)) c.rect(x * s, y * s, s, s);
+        }
+      }
+      c.lineWidth = Math.max(6, s * 3.5); // about 2 mm on a 50 cm canvas
+      c.strokeStyle = '#ff2d95';
+      c.stroke();
     }
     if (state.outlines) {
       const s = scaleUp, e = r.edges;
