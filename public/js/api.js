@@ -34,10 +34,8 @@ export const api = {
     }
   },
   createProfile: (email, displayName) => call('POST', '/api/profiles', { email, displayName }),
-  forgotNumber: (email) => call('POST', '/api/number/forgot', { email }),
-  loginNumber: (number, remember) => call('POST', '/api/login/number', { number, remember }),
-  emailLink: (email) => call('POST', '/api/login/email', { email }),
-  verifyLink: (token) => call('POST', '/api/login/verify', { token }),
+  requestLoginCode: (email) => call('POST', '/api/login/code', { email }),
+  verifyLoginCode: (email, code, remember) => call('POST', '/api/login/verify', { email, code, remember }),
   logout: () => call('POST', '/api/logout'),
   updateMe: (fields) => call('PATCH', '/api/me', fields),
   pictures: () => call('GET', '/api/pictures').then((d) => d.pictures),
