@@ -131,3 +131,20 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 [hidden] { display: none !important; }
 .pictures li, .pictures button { min-width: 0; }
 .pictures span { min-width: 0; }
+
+/* Picture list: one column that never grows past the side panel, long names clipped. */
+.pictures { grid-template-columns: minmax(0, 1fr); }
+.pictures li { min-width: 0; }
+.pictures .pick > span { display: block; flex: 1; }
+.pictures .name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pic-actions button, .pictures .rename button { width: auto; }
+.pic-actions { display: flex; gap: 14px; padding: 2px 6px 0; font-size: 13px; }
+.danger-link { color: #b42318 !important; }
+.pictures .rename { display: grid; gap: 6px; padding: 6px; border: 1px solid var(--ink); border-radius: 8px; background: var(--card); }
+.pictures .rename input { width: 100%; min-width: 0; font: inherit; font-size: 14px; padding: 6px 8px; }
+.pictures .rename button { padding: 4px 10px; font-size: 13px; }
+button.danger { background: #b42318; border-color: #b42318; color: #fff; }
+dialog.small-dialog { width: min(440px, 92vw); }
+@media (max-width: 720px) {
+  .pictures { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+}

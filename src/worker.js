@@ -248,7 +248,7 @@ async function updatePicture(request, env, s, id) {
   const p = await ownPicture(env, s, id);
   const body = await readJson(request);
   const set = {};
-  if (body.name !== undefined) { requireEmailLogin(s); set.name = cleanName(body.name, 80); }
+  if (body.name !== undefined) set.name = cleanName(body.name, 80);
   if (body.colours !== undefined) {
     const n = Number(body.colours);
     if (!Number.isInteger(n) || n < 2 || n > 30) throw new HttpError(400, 'Colours must be 2 to 30.');

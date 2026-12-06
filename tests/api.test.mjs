@@ -65,6 +65,9 @@ test('number login loads the profile, view-and-paint access only', async () => {
   const id = up.body.picture.id;
   assert.equal((await c.call('PATCH', `/api/pictures/${id}`, { order: [2, 0, 1], lastColour: 2 })).status, 200);
   assert.equal((await c.call('DELETE', `/api/pictures/${id}`)).status, 403);
+  // Renaming is fine with a number login.
+  assert.equal((await c.call('PATCH', `/api/pictures/${id}`, { name: '  Sea turtle  ' })).body.picture.name, 'Sea turtle');
+  assert.equal((await c.call('PATCH', `/api/pictures/${id}`, { name: '   ' })).status, 400);
   assert.equal((await c.call('PATCH', '/api/me', { hand: 'left' })).status, 403);
 });
 
