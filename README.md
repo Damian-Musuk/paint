@@ -2,7 +2,7 @@
 
 Turns any photo into a paint-by-numbers guide with mixing recipes for red, yellow, blue, black and white acrylics. A Meta Quest 3 will later overlay the guide on a real canvas (see the spec).
 
-Done so far: **phase 1, website basics** and **phase 2, profiles**.
+Done so far: **phase 1, website basics**, **phase 2, profiles** and **phase 3, Quest VR**.
 
 Phase 1, testable on any computer:
 
@@ -25,6 +25,14 @@ Phase 2, profiles:
 - **Progress photos** of the real canvas: take one with the camera (phone, computer, or the Quest browser once the site is allowed "Headset cameras"), or upload one
 - Number guessing is limited: 5 wrong tries per network and per number every 10 minutes, plus a site-wide brake
 
+Phase 3, Quest VR (Quest Browser, passthrough, hand tracking or controllers):
+
+- **Paint in VR** button on the picture page when the browser supports immersive AR
+- Line up: touch the canvas's four corners (top-left, top-right, bottom-right, bottom-left) with a fingertip and hold still for a moment, or point a controller and pull the trigger. Undo a corner, or line up again later. Touches more than 3 cm off a rectangle get a warning
+- A panel of numbered colours sits beside the canvas on the palette-hand side; tap one with a fingertip and its areas light up on the real canvas while the rest dims. The recipe shows under the canvas, with Outlines and Dim others switches
+- The number chosen in VR is saved as the picture's last colour, and the picture moves to In progress
+- **Use a kit's colour key**: for a store-bought kit, crop its reference picture to the painted area and tap the key's swatches in order. The picture is then split into exactly the kit's colours with the kit's numbers, so highlights match the printed canvas
+
 The picture maker still works without logging in; pictures then stay on the device, and are saved to the profile on login.
 
 ## How it works
@@ -38,6 +46,9 @@ The picture maker still works without logging in; pictures then stay on the devi
 | `public/js/worker.js` | runs the pipeline off the main thread |
 | `public/js/app.js` | the page |
 | `public/js/camera.js` | progress photos from the camera |
+| `public/js/vr.js` | the Quest view: lining up, number panel, highlights |
+| `public/js/lib/xrmath.js` | canvas rectangle from four corners, fingertip presses |
+| `public/vendor/three/` | three.js r187 (MIT), for the VR view |
 | `src/worker.js` | the API: profiles, login, pictures, photos |
 | `src/schema.js` | database tables (Cloudflare D1), created by the Worker on first use |
 

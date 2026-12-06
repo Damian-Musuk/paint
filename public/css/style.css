@@ -121,3 +121,13 @@ label.button { display: inline-block; padding: 8px 14px; border-radius: 8px; bor
 .camera-msg { min-height: 1.2em; }
 .photo-view img { width: 100%; max-height: 75vh; object-fit: contain; }
 .photo-view .when { color: var(--muted); font-size: 13px; }
+
+/* ---------- phase 3: kit key and VR ---------- */
+button:disabled { opacity: .45; cursor: not-allowed; }
+#kit-canvas { display: block; max-width: 100%; cursor: crosshair; border-radius: 6px; touch-action: none; }
+.kit-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; min-height: 26px; }
+.kit-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; border: 1px solid var(--line); border-radius: 99px; padding: 2px 8px 2px 3px; }
+.kit-chip .dot { width: 18px; height: 18px; margin: 0; }
+[hidden] { display: none !important; }
+.pictures li, .pictures button { min-width: 0; }
+.pictures span { min-width: 0; }

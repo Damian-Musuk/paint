@@ -1,5 +1,6 @@
 // Photo -> paint-by-numbers. Pure function so it runs in a worker and in tests.
 import { toLab, kmeans, assign, centersToRgb } from './quantize.js';
+import { rgbToLab } from './color.js';
 import { modeFilter, mergeSmall, components, labelPoints } from './regions.js';
 
 // Horizontal and vertical edge segments between regions, merged into runs.
@@ -27,21 +28,30 @@ export function edgeSegments(comp, w, h) {
   return new Float32Array(segs);
 }
 
-export function makePaintByNumbers(rgba, w, h, colours, { seed = 1 } = {}) {
+// palette: optional fixed colours (e.g. a kit's colour key), as [[r,g,b], ...]. Then no
+// colours are chosen or dropped, so palette index i is always the kit's number i + 1.
+export function makePaintByNumbers(rgba, w, h, colours, { seed = 1, palette: fixed = null } = {}) {
   const lab = toLab(rgba);
-  const { centers, k } = kmeans(lab, colours, { seed });
+  let centers, k;
+  if (fixed) {
+    k = fixed.length;
+    centers = new Float32Array(k * 3);
+    fixed.forEach((c, i) => centers.set(rgbToLab(c[0], c[1], c[2]), i * 3));
+  } else {
+    ({ centers, k } = kmeans(lab, colours, { seed }));
+  }
   let labels = assign(lab, centers, k);
   labels = modeFilter(labels, w, h, k, 2);
   const minSize = Math.max(24, Math.round(w * h * 0.00035));
   labels = mergeSmall(labels, w, h, minSize);
 
   // Drop colours that no longer appear and reindex 0..n-1.
-  const rgbAll = centersToRgb(centers, k);
+  const rgbAll = fixed ? fixed.map((c) => c.slice(0, 3)) : centersToRgb(centers, k);
   const used = new Uint32Array(k);
   for (let i = 0; i < labels.length; i++) used[labels[i]]++;
   const remap = new Int16Array(k).fill(-1);
   const palette = [], area = [];
-  for (let c = 0; c < k; c++) if (used[c]) { remap[c] = palette.length; palette.push(rgbAll[c]); area.push(used[c] / labels.length); }
+  for (let c = 0; c < k; c++) if (used[c] || fixed) { remap[c] = palette.length; palette.push(rgbAll[c]); area.push(used[c] / labels.length); }
   for (let i = 0; i < labels.length; i++) labels[i] = remap[labels[i]];
 
   const { comp, sizes, colour } = components(labels, w, h);

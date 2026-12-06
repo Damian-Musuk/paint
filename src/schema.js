@@ -69,6 +69,12 @@ CREATE TABLE IF NOT EXISTS photos (
 CREATE INDEX IF NOT EXISTS photos_picture ON photos(picture_id, created_at);
 `,
   },
+  {
+    id: 2,
+    // A kit's colour key and the crop of its reference picture, as JSON:
+    // { palette: [[r,g,b], ...], crop: { x, y, w, h } } with crop in 0..1 of the image.
+    sql: `ALTER TABLE pictures ADD COLUMN kit TEXT;`,
+  },
 ];
 
 function statements(sql) {
