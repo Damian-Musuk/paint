@@ -1,0 +1,140 @@
+diff --git a/public/index.html b/public/index.html
+index 090dd51..495414e 100644
+--- a/public/index.html
++++ b/public/index.html
+@@ -73,6 +73,10 @@
+         <div id="signed-in" hidden>
+           <div class="who"><strong id="who-name"></strong> <span id="who-number"></span></div>
+           <p id="who-access" class="small"></p>
++          <form id="upgrade-form" class="stack" hidden>
++            <button>Email me a login link</button>
++            <small>Sent to the email on your profile. Open it on this device to change settings and delete pictures.</small>
++          </form>
+           <button class="link" id="logout">Not you? Log out</button>
+         </div>
+         <p id="account-msg" class="msg" role="status"></p>
+diff --git a/public/js/api.js b/public/js/api.js
+index 72b0d74..b5c3e72 100644
+--- a/public/js/api.js
++++ b/public/js/api.js
+@@ -37,6 +37,7 @@ export const api = {
+   forgotNumber: (email) => call('POST', '/api/number/forgot', { email }),
+   loginNumber: (number, remember) => call('POST', '/api/login/number', { number, remember }),
+   emailLink: (email) => call('POST', '/api/login/email', { email }),
++  emailLinkToMe: () => call('POST', '/api/login/email/me'),
+   verifyLink: (token) => call('POST', '/api/login/verify', { token }),
+   logout: () => call('POST', '/api/logout'),
+   updateMe: (fields) => call('PATCH', '/api/me', fields),
+diff --git a/public/js/app.js b/public/js/app.js
+index e9f98f1..1b82afd 100644
+--- a/public/js/app.js
++++ b/public/js/app.js
+@@ -258,7 +258,7 @@ function askDelete(p) {
+   if (p.serverId && profile?.access !== 'email') {
+     // Deleting is kept for email logins, so a guessed number can't wipe someone's pictures.
+     d.querySelector('h2').textContent = 'Log in with email to delete';
+-    body.textContent = 'You are logged in with your number, which can paint and add photos. To delete a picture, open "Log in with email" in the account panel and use the link we send you.';
++    body.textContent = 'You are logged in with your number, which can paint and add photos. To delete a picture, tap "Email me a login link" in the account panel and open the link we send you.';
+     confirm.hidden = true;
+     d.querySelector('.cancel').textContent = 'OK';
+   } else {
+@@ -812,7 +812,8 @@ function renderAccount() {
+     $('#who-number').textContent = `No. ${profile.number}`;
+     $('#who-access').textContent = profile.access === 'email'
+       ? 'Logged in by email: you can change settings and delete pictures.'
+-      : 'Logged in with your number: view, paint and take photos. Log in by email to change settings or delete.';
++      : 'Logged in with your number: view, paint and take photos. To change settings or delete, get an email login link below.';
++    $('#upgrade-form').hidden = profile.access === 'email';
+     if (profile.hand && profile.hand !== settings.hand) {
+       settings.hand = profile.hand;
+       document.querySelectorAll('input[name="hand"]').forEach((i) => { i.checked = i.value === settings.hand; });
+@@ -852,6 +853,10 @@ form('#link-form', async () => {
+   await api.emailLink($('#link-email').value);
+   accountMsg('If that email has a profile, a login link is on its way. Open it on this device.');
+ });
++form('#upgrade-form', async () => {
++  await api.emailLinkToMe();
++  accountMsg('A login link is on its way to the email on your profile. Open it on this device.');
++});
+ form('#forgot-form', async () => {
+   await api.forgotNumber($('#forgot-email').value);
+   accountMsg('If that email has a profile, its number is on its way.');
+diff --git a/src/worker.js b/src/worker.js
+index ec8bcaa..0f8d846 100644
+--- a/src/worker.js
++++ b/src/worker.js
+@@ -142,20 +142,32 @@ async function loginWithNumber(request, env) {
+   return json({ ok: true }, 200, { 'set-cookie': cookie });
+ }
+ 
++async function sendLoginLink(env, profileId, displayName, email) {
++  const token = randomToken();
++  await env.DB.prepare('INSERT INTO login_links (token_hash, profile_id, expires_at) VALUES (?, ?, ?)')
++    .bind(await sha256(token), profileId, now() + LINK_MINUTES * 60).run();
++  // The link opens the page, which then posts the token: email scanners that follow
++  // links don't run the page, so they can't use up the one-time token.
++  await sendEmail(env, { to: email, ...loginEmail(env, displayName, `${env.SITE_URL}/#/login/${token}`) });
++}
++
+ async function requestLoginLink(request, env) {
+   const email = normaliseEmail((await readJson(request)).email);
+   const ip = clientIp(request);
+   await checkLimits(env, EMAIL_LIMITS(ip, email), 'Too many emails sent. Please wait an hour and try again.');
+   await countLimits(env, EMAIL_LIMITS(ip, email));
+   const p = await env.DB.prepare('SELECT id, display_name FROM profiles WHERE email = ?').bind(email).first();
+-  if (p) {
+-    const token = randomToken();
+-    await env.DB.prepare('INSERT INTO login_links (token_hash, profile_id, expires_at) VALUES (?, ?, ?)')
+-      .bind(await sha256(token), p.id, now() + LINK_MINUTES * 60).run();
+-    // The link opens the page, which then posts the token: email scanners that follow
+-    // links don't run the page, so they can't use up the one-time token.
+-    await sendEmail(env, { to: email, ...loginEmail(env, p.display_name, `${env.SITE_URL}/#/login/${token}`) });
+-  }
++  if (p) await sendLoginLink(env, p.id, p.display_name, email);
++  return json({ ok: true });
++}
++
++// For someone already logged in with their number: the link goes to the email address on
++// their profile (never shown or chosen here), so a guessed number can't be upgraded.
++async function requestLoginLinkForMe(request, env, s) {
++  const ip = clientIp(request);
++  await checkLimits(env, EMAIL_LIMITS(ip, s.email), 'Too many emails sent. Please wait an hour and try again.');
++  await countLimits(env, EMAIL_LIMITS(ip, s.email));
++  await sendLoginLink(env, s.id, s.display_name, s.email);
+   return json({ ok: true });
+ }
+ 
+@@ -405,6 +417,7 @@ async function route(request, env) {
+   const s = await currentSession(request, env);
+   if (path === '/api/me' && m === 'GET') return json({ profile: s ? publicProfile(s) : null });
+   requireSession(s);
++  if (path === '/api/login/email/me' && m === 'POST') return requestLoginLinkForMe(request, env, s);
+   if (path === '/api/me' && m === 'PATCH') return updateMe(request, env, s);
+   if (path === '/api/pictures' && m === 'GET') return listPictures(env, s);
+   if (path === '/api/pictures' && m === 'POST') return uploadPicture(request, env, s);
+diff --git a/tests/api.test.mjs b/tests/api.test.mjs
+index 625faf7..61e3eba 100644
+--- a/tests/api.test.mjs
++++ b/tests/api.test.mjs
+@@ -89,6 +89,21 @@ test('email login link gives full access, works once', async () => {
+   assert.equal((await c.call('GET', '/api/me')).body.profile, null);
+ });
+ 
++test('logged in with a number, a login link goes to the profile email and upgrades access', async () => {
++  const env = fakeEnv();
++  const n = await newProfile(env);
++  const c = client(env);
++  assert.equal((await client(env).call('POST', '/api/login/email/me')).status, 401);
++  await c.call('POST', '/api/login/number', { number: n });
++  const before = env.__outbox.length;
++  assert.equal((await c.call('POST', '/api/login/email/me')).status, 200);
++  assert.equal(env.__outbox.length, before + 1);
++  assert.equal(env.__outbox.at(-1).to, 'a@example.com');
++  const token = tokenFrom(env.__outbox.at(-1));
++  assert.equal((await c.call('POST', '/api/login/verify', { token })).status, 200);
++  assert.equal((await c.call('GET', '/api/me')).body.profile.access, 'email');
++});
++
+ test('login link for an unknown email sends nothing but answers the same', async () => {
+   const env = fakeEnv();
+   const r = await client(env).call('POST', '/api/login/email', { email: 'nobody@example.com' });
