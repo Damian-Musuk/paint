@@ -125,6 +125,9 @@ label.button { display: inline-block; padding: 8px 14px; border-radius: 8px; bor
 /* ---------- phase 3: kit key and VR ---------- */
 button:disabled { opacity: .45; cursor: not-allowed; }
 #kit-canvas { display: block; max-width: 100%; cursor: crosshair; border-radius: 6px; touch-action: none; }
+#corner-canvas { display: block; max-width: 100%; cursor: grab; border-radius: 6px; touch-action: none; margin: 0 auto; }
+#fix-button[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+#canvas-pick { margin: 8px 0 12px; }
 .kit-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; min-height: 26px; }
 .kit-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; border: 1px solid var(--line); border-radius: 99px; padding: 2px 8px 2px 3px; }
 .kit-chip .dot { width: 18px; height: 18px; margin: 0; }

@@ -8,6 +8,7 @@ import { isARSupported, preload as preloadVR, startVR } from './vr.js';
 const $ = (sel) => document.querySelector(sel);
 const PREVIEW_SIZE = 360;
 const FULL_SIZE = 800;
+const CANVAS_SIZE = 1100; // tracing a printed canvas needs its thin lines
 
 // ---------- routing ----------
 function route() {
@@ -25,6 +26,7 @@ addEventListener('hashchange', route);
 const settings = JSON.parse(localStorage.getItem('pbn-settings') || '{"hand":"right"}');
 const pictures = [];
 let current = null;
+let fixing = false; // tapping areas sets their number (kits traced from a canvas photo)
 let mode = 'numbers';
 let profile; // undefined: no API here; null: logged out; object: logged in
 
@@ -37,12 +39,25 @@ worker.onmessage = (e) => {
   if (cb) cb(e.data.result);
 };
 function run(pic, size, recipes) {
-  const img = scaled(pic.bitmap, size, pic.kit?.crop);
+  const traced = pic.kit?.canvas && pic.canvasBitmap;
+  const img = scaled(pic.bitmap, traced ? CANVAS_SIZE : size, pic.kit?.crop);
   const id = ++jobId;
   pic.job = id;
+  const msg = { id, rgba: img.data, w: img.width, h: img.height, colours: pic.colours, recipes, palette: pic.kit?.palette };
+  const transfer = [img.data.buffer];
+  if (traced) {
+    const c = scaled(pic.canvasBitmap, 1800);
+    const { corners, fixes } = pic.kit.canvas;
+    msg.canvas = {
+      key: JSON.stringify([pic.id, pic.canvasVersion, corners, pic.kit.crop, pic.kit.palette]),
+      rgba: c.data, w: c.width, h: c.height, corners: corners.map(([u, v]) => [u * c.width, v * c.height]),
+    };
+    msg.fixes = fixes;
+    transfer.push(c.data.buffer);
+  }
   return new Promise((resolve) => {
     pending.set(id, (r) => resolve(pic.job === id ? r : null));
-    worker.postMessage({ id, rgba: img.data, w: img.width, h: img.height, colours: pic.colours, recipes, palette: pic.kit?.palette }, [img.data.buffer]);
+    worker.postMessage(msg, transfer);
   });
 }
 
@@ -131,6 +146,7 @@ async function loadProfilePictures() {
     pictures.push({
       id: sp.id, serverId: sp.id, name: sp.name, bitmap: null, thumb: sp.imageUrl, colours: sp.colours,
       savedOrder: sp.order, savedColour: sp.lastColour, status: sp.status, photoCount: sp.photoCount, kit: sp.kit,
+      canvasUrl: sp.canvasUrl, canvasVersion: sp.canvasUrl,
       order: null, result: null, selected: null,
     });
   }
@@ -282,6 +298,7 @@ function removePicture(p) {
 
 async function select(pic) {
   current = pic;
+  fixing = false;
   $('#work').hidden = false;
   renderKitControls();
   $('#status-pick').hidden = !pic.serverId;
@@ -298,6 +315,17 @@ async function select(pic) {
     } catch {
       setStatus('Could not load this picture.');
       return;
+    }
+    if (current !== pic) return;
+  }
+  if (pic.kit?.canvas && !pic.canvasBitmap && pic.canvasUrl) {
+    setStatus('Loading the canvas photo…');
+    try {
+      const res = await fetch(pic.canvasUrl, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error();
+      pic.canvasBitmap = await createImageBitmap(await res.blob());
+    } catch {
+      setStatus('Could not load the canvas photo, so the areas come from the colour scheme.');
     }
     if (current !== pic) return;
   }
@@ -335,6 +363,7 @@ async function rebuild(full) {
   }
   if (full && pic.restoreColour != null) { pic.selected = pic.restoreColour; pic.restoreColour = null; }
   buildFill(r);
+  if (current === pic) renderKitControls();
   setStatus(full ? `${r.palette.length} colours · ${r.regions.length} areas · ${r.ms} ms` : 'Preview');
   if (current === pic) renderAll();
 }
@@ -596,6 +625,7 @@ $('#canvas').addEventListener('click', (ev) => {
   const x = Math.floor(((ev.clientX - rect.left) / rect.width) * r.w);
   const y = Math.floor(((ev.clientY - rect.top) / rect.height) * r.h);
   if (x < 0 || y < 0 || x >= r.w || y >= r.h) return;
+  if (fixing && current.kit?.canvas) { fixArea(current, (x + 0.5) / r.w, (y + 0.5) / r.h); return; }
   choose(r.labels[y * r.w + x]);
 });
 
@@ -935,6 +965,13 @@ function renderKitControls() {
   $('#edit-order').title = kit ? "A kit's numbers are fixed" : '';
   $('#kit-button').textContent = kit ? 'Change kit colours' : "Use a kit's colour key";
   $('#kit-off').hidden = !kit;
+  $('#canvas-button').hidden = !kit;
+  $('#canvas-button').textContent = pic?.kit?.canvas ? 'Change canvas photo' : 'Add the printed canvas';
+  const traced = !!(pic?.kit?.canvas && pic.canvasBitmap);
+  if (!traced) fixing = false;
+  $('#fix-button').hidden = !traced;
+  $('#fix-button').setAttribute('aria-pressed', String(fixing));
+  $('#fix-button').textContent = fixing ? 'Done fixing' : 'Fix numbers';
 }
 
 const kitDialog = $('#kit-dialog');
@@ -1020,12 +1057,14 @@ kitCanvas.addEventListener('pointerup', () => {
   drawKit();
 });
 
-$('#kit-button').addEventListener('click', () => {
+function openKitDialog(importing = false) {
   if (!current?.bitmap) return;
-  kitDraft = { crop: null, points: [] };
+  kitDraft = { crop: null, points: [], importing };
+  kitDialog.querySelector('h2').textContent = importing ? 'Import a kit: its colour key' : "Use a kit's colour key";
   kitDialog.showModal();
   drawKit();
-});
+}
+$('#kit-button').addEventListener('click', () => openKitDialog(false));
 $('#kit-undo').addEventListener('click', () => {
   if (kitDraft.points.length) kitDraft.points.pop(); else kitDraft.crop = null;
   drawKit();
@@ -1033,7 +1072,10 @@ $('#kit-undo').addEventListener('click', () => {
 $('#kit-cancel').addEventListener('click', () => kitDialog.close());
 $('#kit-done').addEventListener('click', () => {
   const pic = current;
+  const canvas = pic.kit?.canvas;
   pic.kit = { palette: kitDraft.points.map((p) => p.rgb), crop: kitDraft.crop };
+  // Keep the canvas photo; its fixes only make sense with the same numbers.
+  if (canvas) pic.kit.canvas = { corners: canvas.corners, fixes: canvas.fixes.filter((f) => f[2] < pic.kit.palette.length) };
   pic.colours = pic.kit.palette.length;
   pic.selected = null;
   pic.savedColour = null;
@@ -1041,6 +1083,7 @@ $('#kit-done').addEventListener('click', () => {
   save(pic, { kit: pic.kit, colours: pic.colours, order: null, lastColour: null }, 0);
   renderKitControls();
   rebuild(true);
+  if (kitDraft.importing && !canvas) openCanvasDialog(true);
 });
 $('#kit-off').addEventListener('click', () => {
   const pic = current;
@@ -1051,6 +1094,183 @@ $('#kit-off').addEventListener('click', () => {
   renderKitControls();
   rebuild(true);
 });
+
+
+// ---------- import a kit: colour key + printed canvas ----------
+$('#import-kit').addEventListener('click', () => $('#kit-file').click());
+$('#kit-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const { blob, bitmap } = await prepareUpload(file);
+    const pic = await addPicture(file.name.replace(/\.[^.]+$/, '') || 'My kit', bitmap, blob, false);
+    await select(pic);
+    openKitDialog(true);
+  } catch (err) {
+    setStatus(err.message || `Could not open ${file.name}`);
+  }
+});
+
+const canvasDialog = $('#canvas-dialog');
+const cornerCanvas = $('#corner-canvas');
+let canvasDraft = null; // { bitmap, blob, corners: [[u, v] x4], drag }
+
+function openCanvasDialog(importing = false) {
+  const pic = current;
+  if (!pic?.kit) return;
+  canvasDraft = { bitmap: null, blob: null, corners: null, drag: -1 };
+  canvasDialog.querySelector('h2').textContent = importing ? 'Import a kit: the printed canvas' : 'Add the printed canvas';
+  if (pic.canvasBitmap && pic.kit.canvas) {
+    canvasDraft.bitmap = pic.canvasBitmap;
+    canvasDraft.corners = pic.kit.canvas.corners.map((c) => c.slice());
+  }
+  showCornerStep();
+  canvasDialog.showModal();
+}
+
+function showCornerStep() {
+  const has = !!canvasDraft.bitmap;
+  $('#canvas-pick').hidden = has;
+  cornerCanvas.hidden = !has;
+  $('#canvas-other').hidden = !has;
+  $('#canvas-done').disabled = !has;
+  $('#canvas-step').textContent = has
+    ? 'Drag the four white circles onto the corners of the printed picture (the edge of the canvas front). Zoomed views help you place them exactly.'
+    : 'Take or choose a photo of the blank printed canvas: straight on, in even light, with all four corners in view. Its lines become the areas, so they match your canvas exactly.';
+  if (has) drawCorners();
+}
+
+function cornerScale() {
+  const b = canvasDraft.bitmap;
+  const maxW = Math.min(canvasDialog.clientWidth - 48 || 800, 900), maxH = innerHeight * 0.6;
+  return Math.min(maxW / b.width, maxH / b.height);
+}
+
+function drawCorners() {
+  const b = canvasDraft.bitmap, s = cornerScale();
+  cornerCanvas.width = Math.round(b.width * s);
+  cornerCanvas.height = Math.round(b.height * s);
+  const W = cornerCanvas.width, H = cornerCanvas.height;
+  const c = cornerCanvas.getContext('2d');
+  c.drawImage(b, 0, 0, W, H);
+  const pts = canvasDraft.corners.map(([u, v]) => [u * W, v * H]);
+  c.fillStyle = 'rgba(0,0,0,0.4)';
+  c.beginPath(); c.rect(0, 0, W, H);
+  c.moveTo(...pts[0]); for (const q of [pts[3], pts[2], pts[1]]) c.lineTo(...q); c.closePath();
+  c.fill();
+  c.strokeStyle = '#fff'; c.lineWidth = 2; c.setLineDash([8, 6]);
+  c.beginPath(); c.moveTo(...pts[0]); for (const q of pts.slice(1)) c.lineTo(...q); c.closePath(); c.stroke();
+  c.setLineDash([]);
+  // A zoomed view at each corner, drawn inwards so it never covers the corner itself.
+  const Z = Math.round(Math.min(W, H) * 0.2), zoom = 4;
+  pts.forEach(([x, y], i) => {
+    const [u, v] = canvasDraft.corners[i];
+    const bx = u * b.width, by = v * b.height, src = Z / zoom / s;
+    const zx = i === 0 || i === 3 ? Math.min(W - Z, x + 24) : Math.max(0, x - 24 - Z);
+    const zy = i < 2 ? Math.min(H - Z, y + 24) : Math.max(0, y - 24 - Z);
+    c.save();
+    c.beginPath(); c.rect(zx, zy, Z, Z); c.clip();
+    c.drawImage(b, bx - src / 2, by - src / 2, src, src, zx, zy, Z, Z);
+    c.strokeStyle = '#e0453a'; c.lineWidth = 1;
+    c.beginPath(); c.moveTo(zx + Z / 2, zy); c.lineTo(zx + Z / 2, zy + Z); c.moveTo(zx, zy + Z / 2); c.lineTo(zx + Z, zy + Z / 2); c.stroke();
+    c.restore();
+    c.strokeStyle = '#fff'; c.lineWidth = 2; c.strokeRect(zx, zy, Z, Z);
+  });
+  pts.forEach(([x, y]) => {
+    c.strokeStyle = '#fff'; c.lineWidth = 3; c.beginPath(); c.arc(x, y, 12, 0, Math.PI * 2); c.stroke();
+    c.strokeStyle = '#e0453a'; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, 12, 0, Math.PI * 2); c.stroke();
+    c.beginPath(); c.moveTo(x - 4, y); c.lineTo(x + 4, y); c.moveTo(x, y - 4); c.lineTo(x, y + 4); c.stroke();
+  });
+}
+
+function cornerPoint(ev) {
+  const r = cornerCanvas.getBoundingClientRect();
+  return [Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height))];
+}
+cornerCanvas.addEventListener('pointerdown', (ev) => {
+  const [u, v] = cornerPoint(ev);
+  const W = cornerCanvas.clientWidth, H = cornerCanvas.clientHeight;
+  let best = -1, bd = Infinity;
+  canvasDraft.corners.forEach(([cu, cv], i) => { const d = Math.hypot((cu - u) * W, (cv - v) * H); if (d < bd) { bd = d; best = i; } });
+  if (bd > 60) return;
+  canvasDraft.drag = best;
+  canvasDraft.grab = [canvasDraft.corners[best][0] - u, canvasDraft.corners[best][1] - v];
+  cornerCanvas.setPointerCapture(ev.pointerId);
+});
+cornerCanvas.addEventListener('pointermove', (ev) => {
+  if (canvasDraft?.drag == null || canvasDraft.drag < 0) return;
+  const [u, v] = cornerPoint(ev);
+  canvasDraft.corners[canvasDraft.drag] = [Math.min(1, Math.max(0, u + canvasDraft.grab[0])), Math.min(1, Math.max(0, v + canvasDraft.grab[1]))];
+  drawCorners();
+});
+cornerCanvas.addEventListener('pointerup', () => { if (canvasDraft) canvasDraft.drag = -1; });
+
+$('#canvas-file').addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file) return;
+  try {
+    const { blob, bitmap } = await prepareUpload(file);
+    canvasDraft.bitmap = bitmap;
+    canvasDraft.blob = blob;
+    canvasDraft.corners = [[0.05, 0.05], [0.95, 0.05], [0.95, 0.95], [0.05, 0.95]];
+    showCornerStep();
+  } catch {
+    $('#canvas-step').textContent = `Could not open ${file.name}. Try a JPEG or PNG photo.`;
+  }
+});
+$('#canvas-other').addEventListener('click', () => $('#canvas-file').click());
+$('#canvas-cancel').addEventListener('click', () => canvasDialog.close());
+$('#canvas-done').addEventListener('click', async () => {
+  const pic = current;
+  const d = canvasDraft;
+  canvasDialog.close();
+  const sameCorners = pic.kit.canvas && JSON.stringify(pic.kit.canvas.corners) === JSON.stringify(d.corners);
+  if (!d.blob && sameCorners) return;
+  pic.kit = { ...pic.kit, canvas: { corners: d.corners, fixes: d.blob ? [] : pic.kit.canvas?.fixes || [] } };
+  if (d.blob) {
+    pic.canvasBitmap = d.bitmap;
+    pic.canvasVersion = `local-${Date.now()}`;
+    if (pic.serverId) {
+      setStatus('Saving the canvas photo…');
+      try {
+        const f = new FormData();
+        f.set('image', d.blob, 'canvas.jpg');
+        const saved = await api.putCanvas(pic.serverId, f);
+        pic.canvasUrl = saved.canvasUrl;
+      } catch (err) { setStatus(`Canvas photo not saved: ${err.message}`); }
+    }
+  }
+  save(pic, { kit: pic.kit }, 0);
+  pic.selected = null;
+  renderKitControls();
+  setStatus('Tracing the canvas lines…');
+  rebuild(true);
+});
+$('#canvas-button').addEventListener('click', () => openCanvasDialog(false));
+
+// Fix numbers: pick the right number, then tap the areas that should have it.
+$('#fix-button').addEventListener('click', () => {
+  fixing = !fixing;
+  renderKitControls();
+  setStatus(fixing ? 'Pick the right number on the palette or key, then tap each area that should have it.' : `${current.result.palette.length} colours · ${current.result.regions.length} areas`);
+});
+
+function fixArea(pic, u, v) {
+  if (pic.selected == null) { setStatus('First pick the right number on the palette or key, then tap the area.'); return; }
+  const fixes = pic.kit.canvas.fixes;
+  fixes.push([Math.round(u * 1e5) / 1e5, Math.round(v * 1e5) / 1e5, pic.selected]);
+  if (fixes.length > 2000) fixes.splice(0, fixes.length - 2000);
+  save(pic, { kit: pic.kit }, 300);
+  const keep = pic.selected;
+  rebuild(true).then(() => {
+    if (current !== pic) return;
+    pic.selected = keep;
+    renderAll();
+    setStatus(`Area set to ${keep + 1}. Tap more areas, or press Done fixing.`);
+  });
+}
 
 // ---------- paint in VR ----------
 let vr = null;

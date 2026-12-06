@@ -177,3 +177,37 @@ test('a picture can store a kit colour key and crop', async () => {
   assert.equal((await c.call('PATCH', `/api/pictures/${id}`, { kit: { ...kit, crop: { x: 0.5, y: 0, w: 0.8, h: 1 } } })).status, 400);
   assert.equal((await c.call('PATCH', `/api/pictures/${id}`, { kit: null })).body.picture.kit, null);
 });
+
+test('a kit can keep a photo of its printed canvas, its corners and number fixes', async () => {
+  const env = fakeEnv();
+  const c = client(env);
+  await c.call('POST', '/api/login/number', { number: await newProfile(env) });
+  const id = (await c.call('POST', '/api/pictures', upload())).body.picture.id;
+  assert.equal((await c.call('GET', `/api/pictures/${id}/canvas`)).status, 404);
+  const r1 = await c.call('PUT', `/api/pictures/${id}/canvas`, upload());
+  assert.equal(r1.status, 200);
+  assert.match(r1.body.picture.canvasUrl, new RegExp(`^/api/pictures/${id}/canvas\\?v=`));
+  assert.equal(env.PICTURES._store.size, 2);
+  // Replacing the photo removes the old one.
+  const r2 = await c.call('PUT', `/api/pictures/${id}/canvas`, upload());
+  assert.notEqual(r2.body.picture.canvasUrl, r1.body.picture.canvasUrl);
+  assert.equal(env.PICTURES._store.size, 2);
+  assert.equal((await c.call('GET', `/api/pictures/${id}/canvas`)).status, 200);
+
+  const kit = {
+    palette: [[1, 2, 3], [250, 250, 250], [9, 9, 9]], crop: { x: 0.1, y: 0.05, w: 0.8, h: 0.7 },
+    canvas: { corners: [[0.03, 0.08], [0.97, 0.07], [0.96, 0.95], [0.04, 0.95]], fixes: [[0.5, 0.5, 2]] },
+  };
+  assert.deepEqual((await c.call('PATCH', `/api/pictures/${id}`, { kit })).body.picture.kit, kit);
+  const bad = (canvas) => c.call('PATCH', `/api/pictures/${id}`, { kit: { ...kit, canvas } }).then((x) => x.status);
+  assert.equal(await bad({ corners: kit.canvas.corners.slice(0, 3) }), 400);
+  assert.equal(await bad({ corners: kit.canvas.corners, fixes: [[0.5, 0.5, 3]] }), 400);
+  assert.equal(await bad({ corners: [[2, 0], [1, 0], [1, 1], [0, 1]] }), 400);
+
+  // Email login can delete it all.
+  await c.call('POST', '/api/login/email', { email: 'a@example.com' });
+  const mail = env.__outbox.at(-1);
+  await c.call('POST', '/api/login/verify', { token: tokenFrom(mail) });
+  assert.equal((await c.call('DELETE', `/api/pictures/${id}`)).status, 200);
+  assert.equal(env.PICTURES._store.size, 0);
+});

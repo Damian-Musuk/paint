@@ -75,6 +75,11 @@ CREATE INDEX IF NOT EXISTS photos_picture ON photos(picture_id, created_at);
     // { palette: [[r,g,b], ...], crop: { x, y, w, h } } with crop in 0..1 of the image.
     sql: `ALTER TABLE pictures ADD COLUMN kit TEXT;`,
   },
+  {
+    id: 3,
+    // A photo of a kit's printed canvas, used to trace its areas (R2 key).
+    sql: `ALTER TABLE pictures ADD COLUMN canvas_key TEXT;`,
+  },
 ];
 
 function statements(sql) {

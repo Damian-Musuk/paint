@@ -43,6 +43,7 @@ export const api = {
   pictures: () => call('GET', '/api/pictures').then((d) => d.pictures),
   uploadPicture: (form) => call('POST', '/api/pictures', form).then((d) => d.picture),
   updatePicture: (id, fields) => call('PATCH', `/api/pictures/${id}`, fields).then((d) => d.picture),
+  putCanvas: (id, form) => call('PUT', `/api/pictures/${id}/canvas`, form).then((d) => d.picture),
   deletePicture: (id) => call('DELETE', `/api/pictures/${id}`),
   photos: (id) => call('GET', `/api/pictures/${id}/photos`).then((d) => d.photos),
   addPhoto: (id, form) => call('POST', `/api/pictures/${id}/photos`, form).then((d) => d.photo),

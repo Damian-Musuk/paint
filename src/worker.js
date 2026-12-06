@@ -198,6 +198,7 @@ function pictureOut(p) {
     kit: p.kit ? JSON.parse(p.kit) : null,
     createdAt: p.created_at, updatedAt: p.updated_at, photoCount: p.photo_count ?? 0,
     imageUrl: `/api/pictures/${p.id}/image`,
+    canvasUrl: p.canvas_key ? `/api/pictures/${p.id}/canvas?v=${encodeURIComponent(p.canvas_key.split('/').pop())}` : null,
   };
 }
 
@@ -292,14 +293,37 @@ function validKit(kit) {
   if (!c || ![c.x, c.y, c.w, c.h].every(unit) || c.w < 0.05 || c.h < 0.05 || c.x + c.w > 1.0001 || c.y + c.h > 1.0001) {
     throw new HttpError(400, 'The crop is not valid.');
   }
-  return { palette: p, crop: { x: c.x, y: c.y, w: c.w, h: c.h } };
+  const out = { palette: p, crop: { x: c.x, y: c.y, w: c.w, h: c.h } };
+  if (kit.canvas != null) {
+    const k = kit.canvas;
+    if (!Array.isArray(k.corners) || k.corners.length !== 4 || !k.corners.every((q) => Array.isArray(q) && q.length === 2 && q.every(unit))) {
+      throw new HttpError(400, 'The canvas corners are not valid.');
+    }
+    const fixes = k.fixes ?? [];
+    if (!Array.isArray(fixes) || fixes.length > 2000 || !fixes.every((f) => Array.isArray(f) && f.length === 3 && unit(f[0]) && unit(f[1]) && Number.isInteger(f[2]) && f[2] >= 0 && f[2] < p.length)) {
+      throw new HttpError(400, 'The number fixes are not valid.');
+    }
+    out.canvas = { corners: k.corners.map((q) => [q[0], q[1]]), fixes: fixes.map((f) => [f[0], f[1], f[2]]) };
+  }
+  return out;
+}
+
+async function putCanvas(request, env, s, id) {
+  requireSession(s);
+  const p = await ownPicture(env, s, id);
+  const { file } = await readImageUpload(request);
+  const key = `canvases/${s.id}/${p.id}/${randomId()}`;
+  await env.PICTURES.put(key, file.stream(), { httpMetadata: { contentType: file.type } });
+  await env.DB.prepare('UPDATE pictures SET canvas_key = ?, updated_at = ? WHERE id = ?').bind(key, now(), p.id).run();
+  if (p.canvas_key) await env.PICTURES.delete(p.canvas_key);
+  return json({ picture: pictureOut(await ownPicture(env, s, p.id)) });
 }
 
 async function deletePicture(env, s, id) {
   requireEmailLogin(s);
   const p = await ownPicture(env, s, id);
   const { results } = await env.DB.prepare('SELECT image_key FROM photos WHERE picture_id = ?').bind(p.id).all();
-  await env.PICTURES.delete([p.image_key, ...results.map((r) => r.image_key)]);
+  await env.PICTURES.delete([p.image_key, ...(p.canvas_key ? [p.canvas_key] : []), ...results.map((r) => r.image_key)]);
   await env.DB.prepare('DELETE FROM photos WHERE picture_id = ?').bind(p.id).run();
   await env.DB.prepare('DELETE FROM pictures WHERE id = ?').bind(p.id).run();
   return json({ ok: true });
@@ -391,6 +415,14 @@ async function route(request, env) {
     if (m === 'DELETE') return deletePicture(env, s, r[1]);
   }
   if ((r = path.match(/^\/api\/pictures\/([\w-]+)\/image$/)) && m === 'GET') return serveImage(env, (await ownPicture(env, s, r[1])).image_key);
+  if ((r = path.match(/^\/api\/pictures\/([\w-]+)\/canvas$/))) {
+    if (m === 'GET') {
+      const p = await ownPicture(env, s, r[1]);
+      if (!p.canvas_key) throw new HttpError(404, 'No canvas photo.');
+      return serveImage(env, p.canvas_key);
+    }
+    if (m === 'PUT') return putCanvas(request, env, s, r[1]);
+  }
   if ((r = path.match(/^\/api\/pictures\/([\w-]+)\/photos$/))) {
     if (m === 'GET') return listPhotos(env, s, r[1]);
     if (m === 'POST') return addPhoto(request, env, s, r[1]);
