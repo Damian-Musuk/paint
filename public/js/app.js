@@ -146,14 +146,20 @@ async function loadProfilePictures() {
 }
 
 const GROUPS = [['in_progress', 'In progress'], ['ready', 'Ready to start'], ['completed', 'Completed']];
+let renaming = null; // the picture whose name is being edited in the list
 function renderList() {
   const ul = $('#pictures');
   const item = (p) => {
     const li = document.createElement('li');
+    if (p === renaming) { li.append(renameForm(p)); return li; }
     const b = document.createElement('button');
+    b.className = 'pick';
     b.setAttribute('aria-current', String(p === current));
+    b.title = p.name;
     const img = new Image(); img.src = p.thumb; img.alt = ''; img.loading = 'lazy';
-    const span = document.createElement('span'); span.textContent = p.name;
+    const span = document.createElement('span');
+    const name = document.createElement('span'); name.className = 'name'; name.textContent = p.name;
+    span.append(name);
     const order = p.order || p.savedOrder;
     if (p.status === 'in_progress' && p.savedColour != null && order) {
       const pos = order.indexOf(p.savedColour);
@@ -162,9 +168,21 @@ function renderList() {
     b.append(img, span);
     b.onclick = () => select(p);
     li.append(b);
+    if (p === current) {
+      const actions = document.createElement('div');
+      actions.className = 'pic-actions';
+      const rename = document.createElement('button');
+      rename.className = 'link'; rename.textContent = 'Rename';
+      rename.onclick = () => { renaming = p; renderList(); };
+      const del = document.createElement('button');
+      del.className = 'link danger-link'; del.textContent = 'Delete';
+      del.onclick = () => askDelete(p);
+      actions.append(rename, del);
+      li.append(actions);
+    }
     return li;
   };
-  if (!profile) { ul.replaceChildren(...pictures.map(item)); return; }
+  if (!profile) { ul.replaceChildren(...pictures.map(item)); focusRename(); return; }
   const out = [];
   for (const [status, label] of GROUPS) {
     const group = pictures.filter((p) => p.status === status);
@@ -179,6 +197,87 @@ function renderList() {
     out.push(p);
   }
   ul.replaceChildren(...out);
+  focusRename();
+}
+
+function focusRename() {
+  const input = $('#pictures .rename input');
+  if (input && document.activeElement !== input) { input.focus(); input.select(); }
+}
+
+function renameForm(p) {
+  const form = document.createElement('form');
+  form.className = 'rename';
+  const input = document.createElement('input');
+  input.value = p.name; input.maxLength = 80; input.required = true;
+  input.setAttribute('aria-label', 'Picture name');
+  const ok = document.createElement('button'); ok.className = 'primary'; ok.textContent = 'Save';
+  const cancel = document.createElement('button'); cancel.type = 'button'; cancel.textContent = 'Cancel';
+  const done = () => { renaming = null; renderList(); };
+  cancel.onclick = done;
+  input.onkeydown = (e) => { if (e.key === 'Escape') { e.preventDefault(); done(); } };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const name = input.value.replace(/\s+/g, ' ').trim().slice(0, 80);
+    if (!name || name === p.name) return done();
+    const before = p.name;
+    p.name = name;
+    done();
+    if (!p.serverId) return;
+    try { await api.updatePicture(p.serverId, { name }); } catch (err) { p.name = before; renderList(); setStatus(`Not renamed: ${err.message}`); }
+  };
+  const row = document.createElement('div'); row.className = 'dialog-actions';
+  row.append(ok, cancel);
+  form.append(input, row);
+  return form;
+}
+
+function askDelete(p) {
+  const d = $('#delete-dialog');
+  const body = d.querySelector('.body');
+  const msg = d.querySelector('.msg');
+  const confirm = d.querySelector('.confirm');
+  msg.textContent = '';
+  confirm.disabled = false;
+  if (p.serverId && profile?.access !== 'email') {
+    // Deleting is kept for email logins, so a guessed number can't wipe someone's pictures.
+    d.querySelector('h2').textContent = 'Log in with email to delete';
+    body.textContent = 'You are logged in with your number, which can paint and add photos. To delete a picture, open "Log in with email" in the account panel and use the link we send you.';
+    confirm.hidden = true;
+    d.querySelector('.cancel').textContent = 'OK';
+  } else {
+    d.querySelector('h2').textContent = 'Delete this picture?';
+    const photos = p.photoCount ? ` and its ${p.photoCount} progress photo${p.photoCount === 1 ? '' : 's'}` : '';
+    body.textContent = `"${p.name}"${photos} will be deleted. This can't be undone.`;
+    confirm.hidden = false;
+    d.querySelector('.cancel').textContent = 'Keep it';
+  }
+  d.querySelector('.cancel').onclick = () => d.close();
+  confirm.onclick = async () => {
+    confirm.disabled = true;
+    try {
+      if (p.serverId) await api.deletePicture(p.serverId);
+    } catch (e) {
+      msg.textContent = e.message; confirm.disabled = false; return;
+    }
+    d.close();
+    removePicture(p);
+  };
+  d.showModal();
+}
+
+function removePicture(p) {
+  const i = pictures.indexOf(p);
+  if (i >= 0) pictures.splice(i, 1);
+  if (p.thumb?.startsWith('blob:')) URL.revokeObjectURL(p.thumb);
+  if (renaming === p) renaming = null;
+  if (current === p) {
+    current = null;
+    $('#work').hidden = true;
+    const next = pictures[Math.min(i, pictures.length - 1)];
+    if (next) { select(next); return; }
+  }
+  renderList();
 }
 
 async function select(pic) {
