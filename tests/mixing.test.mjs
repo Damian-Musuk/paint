@@ -35,3 +35,12 @@ test('describes a recipe like the spec example', () => {
   const text = describeRecipe({ yellow: 40, red: 45, white: 10, blue: 3, black: 0 });
   assert.equal(text, 'Red 45% · Yellow 40% · White 10% · Blue 3% ≈ 9 parts red, 8 yellow, 2 white, a touch of blue');
 });
+
+test('mixing tips fit the recipe', async () => {
+  const { mixingTip } = await import('../public/js/lib/mixing.js');
+  assert.match(mixingTip({ red: 100 }), /straight from the tube/i);
+  assert.match(mixingTip({ white: 70, red: 30 }), /start with the white/i);
+  assert.match(mixingTip({ red: 60, yellow: 35, black: 5 }), /black is strong/i);
+  assert.match(mixingTip({ yellow: 70, blue: 30 }), /start with the yellow/i);
+  assert.match(mixingTip({ red: 50, blue: 50 }), /biggest part/i);
+});

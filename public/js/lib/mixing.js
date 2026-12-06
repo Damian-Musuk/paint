@@ -166,3 +166,14 @@ export function describeRecipe(percents, paints = PAINTS) {
   }).join(', ');
   return items.length === 1 ? `${items[0].name} straight from the tube` : `${pctText} ≈ ${partsText}`;
 }
+
+// One short tip for mixing a recipe by hand, shown beside the palette in the Quest.
+export function mixingTip(percents) {
+  const p = (id) => percents[id] || 0;
+  const used = PAINTS.filter((x) => p(x.id) > 0);
+  if (used.length <= 1) return 'Straight from the tube: no mixing needed.';
+  if (p('white') >= 50) return 'Start with the white and add the colour a little at a time: it is easier to darken than to lighten.';
+  if (p('black') > 0 && p('black') < 15) return 'Black is strong: add it last, a tiny dab at a time.';
+  if (p('blue') > 0 && p('yellow') > 0 && p('blue') < p('yellow')) return 'Start with the yellow and add blue bit by bit: blue takes over fast.';
+  return 'Start with the biggest part, add the others a little at a time, and check against the target swatch.';
+}

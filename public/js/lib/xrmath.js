@@ -90,3 +90,66 @@ export function cornerProblem(corners, p) {
   }
   return '';
 }
+
+// ---------- the hand palette ----------
+
+// The circle through three points touched round the edge of a round palette: its
+// centre, radius and the normal of its plane. null when the points are nearly in a line.
+export function circleFrom3(a, b, c) {
+  const ab = sub(b, a), ac = sub(c, a);
+  const n = cross(ab, ac);
+  const n2 = dot(n, n);
+  if (n2 < 1e-10 || Math.sqrt(n2) < 0.05 * len(ab) * len(ac)) return null; // too close to a line
+  // circumcentre: a + (|ac|² (n × ab) + |ab|² (ac × n)) / (2|n|²)
+  const t = add(scale(cross(n, ab), dot(ac, ac)), scale(cross(ac, n), dot(ab, ab)));
+  const center = add(a, scale(t, 1 / (2 * n2)));
+  return { center, radius: distance(center, a), normal: norm(n) };
+}
+
+// Checks a touch on the palette's edge before it counts. Returns '' or why not.
+export function rimProblem(touches, p) {
+  if (touches.some((q) => distance(q, p) < 0.04)) return 'That is too close to a point you already touched. Move round the edge.';
+  if (touches.some((q) => distance(q, p) > 0.7)) return 'That is too far from the other points to be the same palette.';
+  if (touches.length === 2) {
+    const c = circleFrom3(touches[0], touches[1], p);
+    if (!c) return 'Those points are almost in a line. Touch a point further round the edge.';
+    if (c.radius < 0.05) return 'That palette would be smaller than 10 cm across. Touch the outer edge.';
+    if (c.radius > 0.4) return 'That palette would be bigger than 80 cm across. Spread the points round the edge.';
+  }
+  return '';
+}
+
+// Two directions in a plane: y as close as possible to `upHint`, x to its right
+// (x × y = normal). null when upHint is along the normal.
+export function planeBasis(normal, upHint) {
+  const n = norm(normal);
+  const yRaw = sub(upHint, scale(n, dot(upHint, n)));
+  if (len(yRaw) < 1e-4) return null;
+  const y = norm(yRaw);
+  return { x: cross(y, n), y, normal: n };
+}
+
+export const wrapAngle = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
+// Angles of the numbered chips round the ring (0 = right, π/2 = top), counting
+// clockwise from the chosen one at the top. spin turns the whole ring (for animation).
+export function chipAngles(k, selPos, spin = 0) {
+  const step = (Math.PI * 2) / k;
+  return Array.from({ length: k }, (_, i) => Math.PI / 2 - (i - selPos) * step - spin);
+}
+
+// Which chip a point in the ring's plane (x, y from its centre) is on, or -1.
+export function chipAt(x, y, angles, ringR, chipR) {
+  let best = -1, bestD = chipR * 1.15;
+  angles.forEach((a, i) => {
+    const d = Math.hypot(x - Math.cos(a) * ringR, y - Math.sin(a) * ringR);
+    if (d < bestD) { bestD = d; best = i; }
+  });
+  return best;
+}
+
+// Size of the chips for k colours round a ring of radius ringR, with a gap between.
+export const chipRadius = (k, ringR) => Math.min(0.02, ((Math.PI * ringR) / k) * 0.8);
+
+// How far to move toward a target in one frame, for smooth following: tau in ms.
+export const follow = (dt, tau) => 1 - Math.exp(-Math.max(0, dt) / tau);
