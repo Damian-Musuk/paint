@@ -11,7 +11,7 @@
 <body>
   <header class="top">
     <a href="#/" class="brand">AR Paint by Numbers</a>
-    <span class="tag">Phase 1 preview</span>
+    <span class="tag">Preview</span>
   </header>
 
   <!-- Front page -->
@@ -35,6 +35,49 @@
   <!-- Picture maker -->
   <main id="make" class="view" hidden>
     <aside class="side">
+      <section id="account" class="account" hidden>
+        <div id="signed-out">
+          <form id="number-form" class="numberform">
+            <label for="number-input"><strong>Enter your 6-digit number</strong></label>
+            <div class="row">
+              <input id="number-input" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="123456" pattern="\d{3} ?\d{3}" required>
+              <button class="primary">Go</button>
+            </div>
+            <label class="check"><input type="checkbox" id="remember"> <span id="remember-label">Remember me on this device</span></label>
+          </form>
+          <details>
+            <summary>Create profile</summary>
+            <form id="create-form" class="stack">
+              <input type="email" id="create-email" placeholder="Email address" autocomplete="email" required>
+              <input id="create-name" placeholder="Display name" maxlength="60" required>
+              <small>We email your number. Your email is never shown publicly.</small>
+              <button class="primary">Create profile</button>
+            </form>
+          </details>
+          <details>
+            <summary>Log in with email</summary>
+            <form id="link-form" class="stack">
+              <input type="email" id="link-email" placeholder="Email address" autocomplete="email" required>
+              <small>Needed to change settings and delete pictures.</small>
+              <button>Email me a login link</button>
+            </form>
+          </details>
+          <details>
+            <summary>Forgotten your number?</summary>
+            <form id="forgot-form" class="stack">
+              <input type="email" id="forgot-email" placeholder="Email address" autocomplete="email" required>
+              <button>Send my number</button>
+            </form>
+          </details>
+        </div>
+        <div id="signed-in" hidden>
+          <div class="who"><strong id="who-name"></strong> <span id="who-number"></span></div>
+          <p id="who-access" class="small"></p>
+          <button class="link" id="logout">Not you? Log out</button>
+        </div>
+        <p id="account-msg" class="msg" role="status"></p>
+      </section>
+
       <label class="upload" id="drop">
         <input type="file" id="file" accept="image/*" multiple hidden>
         <strong>Upload pictures</strong>
@@ -42,7 +85,7 @@
       </label>
       <button class="link" id="sample">Or try a sample picture</button>
       <ul id="pictures" class="pictures" aria-label="Your pictures"></ul>
-      <p class="note">Pictures stay on this device for now. Saving them to your profile, and seeing them in the Quest, comes with profiles.</p>
+      <p class="note" id="local-note">Pictures stay on this device until you log in. With a profile they are saved and appear in the Quest.</p>
     </aside>
 
     <section class="work" id="work" hidden>
@@ -52,6 +95,14 @@
           <input type="range" id="count" min="2" max="30" value="12">
         </label>
         <button id="edit-order">Edit colour order</button>
+        <label class="status-pick" id="status-pick" hidden>
+          <span>Status</span>
+          <select id="picture-status">
+            <option value="ready">Ready to start</option>
+            <option value="in_progress">In progress</option>
+            <option value="completed">Completed</option>
+          </select>
+        </label>
         <fieldset class="hand">
           <legend>Hand</legend>
           <label><input type="radio" name="hand" value="right" checked> Right-handed</label>
@@ -87,6 +138,17 @@
 
       <h2 class="keyhead">Colour key</h2>
       <ol id="key" class="key"></ol>
+
+      <h2 class="keyhead">Progress photos</h2>
+      <div id="photos-area">
+        <div class="photo-actions">
+          <button id="take-photo" class="primary">Take a photo</button>
+          <label class="button">Upload a photo<input type="file" id="photo-file" accept="image/*" capture="environment" hidden></label>
+          <span id="photo-msg" class="msg"></span>
+        </div>
+        <ul id="photos" class="photos"></ul>
+      </div>
+      <p id="photos-locked" class="note" hidden>Log in to keep progress photos of your painting.</p>
     </section>
   </main>
 
@@ -99,6 +161,27 @@
       <button id="sort-area">Most used first</button>
       <span class="spacer"></span>
       <button id="order-done" class="primary">Done</button>
+    </div>
+  </dialog>
+
+  <dialog id="camera-dialog" class="camera">
+    <video playsinline muted></video>
+    <p class="camera-msg"></p>
+    <div class="dialog-actions">
+      <button class="cancel">Cancel</button>
+      <button class="flip">Switch camera</button>
+      <span class="spacer"></span>
+      <button class="snap primary">Take photo</button>
+    </div>
+  </dialog>
+
+  <dialog id="photo-view" class="photo-view">
+    <img alt="">
+    <div class="dialog-actions">
+      <span class="when"></span>
+      <span class="spacer"></span>
+      <button class="delete">Delete</button>
+      <button class="close primary">Close</button>
     </div>
   </dialog>
 

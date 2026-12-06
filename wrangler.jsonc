@@ -1,0 +1,22 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "paint",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-11-01",
+  "routes": [{ "pattern": "paint.damian-mus.uk", "custom_domain": true }],
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "paint", "database_id": "REPLACE_WITH_ID_FROM_wrangler_d1_create", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "PICTURES", "bucket_name": "paint-pictures" }],
+  "vars": {
+    "SITE_URL": "https://paint.damian-mus.uk",
+    "EMAIL_FROM": "AR Paint by Numbers <paint@damian-mus.uk>"
+  }
+  // Secret, set with `npx wrangler secret put RESEND_API_KEY`. Without it emails are only logged.
+}

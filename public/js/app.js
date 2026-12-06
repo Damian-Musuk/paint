@@ -1,6 +1,8 @@
 import { PAINTS, PAINT_RGB, describeRecipe } from './lib/mixing.js';
 import { hex, rgbToLab } from './lib/color.js';
 import { lightToDark, move, numberOf } from './lib/order.js';
+import { api } from './api.js';
+import { takePhoto, hasCamera } from './camera.js';
 
 const $ = (sel) => document.querySelector(sel);
 const PREVIEW_SIZE = 360;
@@ -8,19 +10,22 @@ const FULL_SIZE = 800;
 
 // ---------- routing ----------
 function route() {
+  const login = location.hash.match(/^#\/login\/([\w-]+)/);
+  if (login) { finishEmailLogin(login[1]); return; }
   const make = location.hash.startsWith('#/make');
   $('#home').hidden = make;
   $('#make').hidden = !make;
 }
-if (/OculusBrowser|Quest/i.test(navigator.userAgent) && !location.hash) location.hash = '#/make';
+const IS_QUEST = /OculusBrowser|Quest/i.test(navigator.userAgent);
+if (IS_QUEST && !location.hash) location.hash = '#/make';
 addEventListener('hashchange', route);
-route();
 
 // ---------- state ----------
 const settings = JSON.parse(localStorage.getItem('pbn-settings') || '{"hand":"right"}');
 const pictures = [];
 let current = null;
 let mode = 'numbers';
+let profile; // undefined: no API here; null: logged out; object: logged in
 
 const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
 let jobId = 0;
@@ -51,46 +56,145 @@ function scaled(bitmap, max) {
 }
 
 // ---------- pictures ----------
+// Pictures are kept at most 2400 px on the long side: plenty for the picture maker, and
+// small enough to store and to load quickly in the Quest.
+async function prepareUpload(source) {
+  const bitmap = await createImageBitmap(source, { imageOrientation: 'from-image' });
+  const s = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+  const c = new OffscreenCanvas(Math.round(bitmap.width * s), Math.round(bitmap.height * s));
+  c.getContext('2d').drawImage(bitmap, 0, 0, c.width, c.height);
+  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
+  return { blob, bitmap: await createImageBitmap(blob) };
+}
+
 async function addFiles(files) {
+  let last = null;
   for (const file of files) {
     if (!file.type.startsWith('image/')) continue;
     try {
-      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
-      addPicture(file.name.replace(/\.[^.]+$/, ''), bitmap, URL.createObjectURL(file));
-    } catch {
-      setStatus(`Could not open ${file.name}`);
+      const { blob, bitmap } = await prepareUpload(file);
+      last = await addPicture(file.name.replace(/\.[^.]+$/, ''), bitmap, blob, false);
+    } catch (e) {
+      setStatus(e.message && !/decode|source/i.test(e.message) ? e.message : `Could not open ${file.name}`);
     }
   }
+  if (last) select(last);
 }
 
-function addPicture(name, bitmap, thumb) {
-  const pic = { id: String(Date.now() + Math.random()), name, bitmap, thumb, colours: 12, order: null, result: null, selected: null };
-  pictures.push(pic);
+async function addPicture(name, bitmap, blob, show = true) {
+  const pic = { id: 'local-' + Date.now() + Math.random(), name, bitmap, blob, thumb: URL.createObjectURL(blob), colours: 12, order: null, result: null, selected: null, status: 'ready' };
+  if (profile) await savePictureToProfile(pic);
+  pictures.unshift(pic);
   renderList();
-  select(pic);
+  if (show) select(pic);
+  return pic;
 }
 
+async function savePictureToProfile(pic) {
+  const f = new FormData();
+  f.set('image', pic.blob, 'picture.jpg');
+  f.set('name', pic.name);
+  f.set('width', pic.bitmap.width);
+  f.set('height', pic.bitmap.height);
+  f.set('colours', pic.colours);
+  const saved = await api.uploadPicture(f);
+  pic.serverId = saved.id;
+  pic.id = saved.id;
+  pic.status = saved.status;
+}
+
+// Save a few fields of a picture to the profile, quietly, a moment after the last change.
+const saveTimers = new Map();
+function save(pic, fields, delay = 400) {
+  if (!pic?.serverId) return;
+  pic.pendingSave = { ...(pic.pendingSave || {}), ...fields };
+  clearTimeout(saveTimers.get(pic));
+  saveTimers.set(pic, setTimeout(async () => {
+    const body = pic.pendingSave; pic.pendingSave = null;
+    try { await api.updatePicture(pic.serverId, body); } catch (e) { setStatus(`Not saved: ${e.message}`); }
+  }, delay));
+}
+
+async function loadProfilePictures() {
+  const list = await api.pictures();
+  const local = pictures.filter((p) => !p.serverId);
+  pictures.length = 0;
+  for (const sp of list) {
+    pictures.push({
+      id: sp.id, serverId: sp.id, name: sp.name, bitmap: null, thumb: sp.imageUrl, colours: sp.colours,
+      savedOrder: sp.order, savedColour: sp.lastColour, status: sp.status, photoCount: sp.photoCount,
+      order: null, result: null, selected: null,
+    });
+  }
+  // Pictures made before logging in are saved to the profile now.
+  for (const p of local) {
+    try { await savePictureToProfile(p); pictures.unshift(p); } catch (e) { setStatus(e.message); }
+  }
+  current = null;
+  renderList();
+  $('#work').hidden = true;
+  const start = pictures.find((p) => p.status === 'in_progress') || pictures[0];
+  if (start) select(start);
+}
+
+const GROUPS = [['in_progress', 'In progress'], ['ready', 'Ready to start'], ['completed', 'Completed']];
 function renderList() {
   const ul = $('#pictures');
-  ul.replaceChildren(...pictures.map((p) => {
+  const item = (p) => {
     const li = document.createElement('li');
     const b = document.createElement('button');
     b.setAttribute('aria-current', String(p === current));
-    const img = new Image(); img.src = p.thumb; img.alt = '';
+    const img = new Image(); img.src = p.thumb; img.alt = ''; img.loading = 'lazy';
     const span = document.createElement('span'); span.textContent = p.name;
+    const order = p.order || p.savedOrder;
+    if (p.status === 'in_progress' && p.savedColour != null && order) {
+      const pos = order.indexOf(p.savedColour);
+      if (pos >= 0) { const small = document.createElement('small'); small.textContent = `Last on colour ${pos + 1}`; span.append(small); }
+    }
     b.append(img, span);
     b.onclick = () => select(p);
     li.append(b);
     return li;
-  }));
+  };
+  if (!profile) { ul.replaceChildren(...pictures.map(item)); return; }
+  const out = [];
+  for (const [status, label] of GROUPS) {
+    const group = pictures.filter((p) => p.status === status);
+    if (!group.length) continue;
+    const h = document.createElement('h3'); h.textContent = label;
+    out.push(h, ...group.map(item));
+  }
+  if (!pictures.length) {
+    const p = document.createElement('p');
+    p.className = 'note';
+    p.textContent = IS_QUEST ? 'Upload a picture on your phone or computer at paint.damian-mus.uk' : 'No pictures yet. Upload one above.';
+    out.push(p);
+  }
+  ul.replaceChildren(...out);
 }
 
-function select(pic) {
+async function select(pic) {
   current = pic;
   $('#work').hidden = false;
   $('#count').value = pic.colours;
   $('#count-out').textContent = pic.colours;
+  $('#status-pick').hidden = !pic.serverId;
+  $('#picture-status').value = pic.status || 'ready';
   renderList();
+  renderPhotos();
+  if (!pic.bitmap) {
+    setStatus('Loading picture…');
+    try {
+      const res = await fetch(pic.thumb, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error();
+      pic.blob = await res.blob();
+      pic.bitmap = await createImageBitmap(pic.blob);
+    } catch {
+      setStatus('Could not load this picture.');
+      return;
+    }
+    if (current !== pic) return;
+  }
   if (pic.result) renderAll(); else rebuild(true);
 }
 
@@ -103,11 +207,22 @@ async function rebuild(full) {
   pic.result = r;
   // A new colour count means new colours: start from light to dark unless the user
   // has already arranged this exact set.
+  if (full && pic.savedOrder !== undefined) {
+    // First full build of a saved picture: bring back its colour order and last colour.
+    const saved = pic.savedOrder;
+    if (saved && saved.length === r.palette.length && saved.every((v) => v < r.palette.length)) {
+      pic.order = saved;
+      pic.orderEdited = true;
+    }
+    pic.savedOrder = undefined;
+    pic.restoreColour = pic.savedColour != null && pic.savedColour < r.palette.length ? pic.savedColour : null;
+  }
   if (!full || !pic.orderEdited || !pic.order || pic.order.length !== r.palette.length) {
     pic.order = lightToDark(r.palette);
     pic.orderEdited = false;
     pic.selected = null;
   }
+  if (full && pic.restoreColour != null) { pic.selected = pic.restoreColour; pic.restoreColour = null; }
   buildFill(r);
   setStatus(full ? `${r.palette.length} colours · ${r.regions.length} areas · ${r.ms} ms` : 'Preview');
   if (current === pic) renderAll();
@@ -352,6 +467,7 @@ function click() {
 function choose(colour) {
   const pic = current;
   pic.selected = pic.selected === colour ? null : colour;
+  if (pic.selected != null) { pic.savedColour = pic.selected; save(pic, { lastColour: pic.selected }, 1200); }
   click();
   const centre = $('#ring .centre');
   centre?.classList.remove('flash');
@@ -378,7 +494,12 @@ $('#count').addEventListener('input', (e) => {
   clearTimeout(previewTimer);
   previewTimer = setTimeout(() => rebuild(false), 60);
 });
-$('#count').addEventListener('change', () => { clearTimeout(previewTimer); rebuild(true); });
+$('#count').addEventListener('change', () => {
+  clearTimeout(previewTimer);
+  current.savedColour = null;
+  save(current, { colours: current.colours, order: null, lastColour: null }, 0);
+  rebuild(true);
+});
 
 document.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('click', () => {
   mode = b.dataset.mode;
@@ -388,10 +509,13 @@ document.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('cli
 
 document.querySelectorAll('input[name="hand"]').forEach((i) => {
   i.checked = i.value === settings.hand;
-  i.addEventListener('change', () => {
+  i.addEventListener('change', async () => {
     settings.hand = i.value;
     localStorage.setItem('pbn-settings', JSON.stringify(settings));
     if (current?.result) renderRing();
+    if (profile?.access === 'email') {
+      try { await api.updateMe({ hand: i.value }); } catch (e) { setStatus(e.message); }
+    }
   });
 });
 
@@ -418,8 +542,8 @@ $('#sample').addEventListener('click', async () => {
   hill(380, '#6b5b8c', 40, 1); hill(430, '#3f6b4a', 30, 3); hill(500, '#28462f', 25, 5);
   ctx.fillStyle = '#3a2a1e'; ctx.fillRect(170, 380, 18, 140);
   ctx.fillStyle = '#2f5a2c'; ctx.beginPath(); ctx.arc(179, 360, 70, 0, Math.PI * 2); ctx.fill();
-  const blob = await c.convertToBlob();
-  addPicture('Sunset sample', await createImageBitmap(blob), URL.createObjectURL(blob));
+  const blob = await c.convertToBlob({ type: 'image/jpeg', quality: 0.92 });
+  try { await addPicture('Sunset sample', await createImageBitmap(blob), blob); } catch (e) { setStatus(e.message); }
 });
 
 // ---------- colour order ----------
@@ -476,6 +600,7 @@ $('#sort-area').addEventListener('click', () => {
   renderStrip(); renderAll();
 });
 $('#order-done').addEventListener('click', () => { dialog.close(); renderAll(); });
+dialog.addEventListener('close', () => { if (current?.orderEdited) save(current, { order: current.order }, 0); });
 
 // ---------- download ----------
 $('#download').addEventListener('click', async () => {
@@ -515,3 +640,170 @@ $('#download').addEventListener('click', async () => {
 function setStatus(t) { $('#status').textContent = t; }
 let resizeTimer;
 addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(renderCanvas, 100); });
+
+// ---------- status ----------
+$('#picture-status').addEventListener('change', (e) => {
+  current.status = e.target.value;
+  save(current, { status: current.status }, 0);
+  renderList();
+});
+
+// ---------- account ----------
+function accountMsg(text, error = false) {
+  const m = $('#account-msg');
+  m.textContent = text;
+  m.classList.toggle('error', error);
+}
+
+function renderAccount() {
+  $('#account').hidden = profile === undefined;
+  $('#signed-out').hidden = !!profile;
+  $('#signed-in').hidden = !profile;
+  $('#local-note').hidden = !!profile || profile === undefined;
+  $('#remember-label').textContent = IS_QUEST ? 'Remember me on this headset' : 'Remember me on this device';
+  $('#remember').checked = IS_QUEST;
+  if (profile) {
+    $('#who-name').textContent = profile.displayName;
+    $('#who-number').textContent = `No. ${profile.number}`;
+    $('#who-access').textContent = profile.access === 'email'
+      ? 'Logged in by email: you can change settings and delete pictures.'
+      : 'Logged in with your number: view, paint and take photos. Log in by email to change settings or delete.';
+    if (profile.hand && profile.hand !== settings.hand) {
+      settings.hand = profile.hand;
+      document.querySelectorAll('input[name="hand"]').forEach((i) => { i.checked = i.value === settings.hand; });
+    }
+  }
+}
+
+async function refreshProfile() {
+  profile = await api.me();
+  renderAccount();
+  if (profile) {
+    try { await loadProfilePictures(); } catch (e) { accountMsg(e.message, true); }
+  }
+}
+
+function form(id, handler) {
+  $(id).addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button');
+    btn.disabled = true;
+    accountMsg('');
+    try { await handler(); } catch (err) { accountMsg(err.message, true); } finally { btn.disabled = false; }
+  });
+}
+form('#number-form', async () => {
+  await api.loginNumber($('#number-input').value, $('#remember').checked);
+  $('#number-input').value = '';
+  await refreshProfile();
+  location.hash = '#/make';
+});
+form('#create-form', async () => {
+  await api.createProfile($('#create-email').value, $('#create-name').value);
+  accountMsg('Check your email for your 6-digit number, then enter it above.');
+  $('#create-form').reset();
+});
+form('#link-form', async () => {
+  await api.emailLink($('#link-email').value);
+  accountMsg('If that email has a profile, a login link is on its way. Open it on this device.');
+});
+form('#forgot-form', async () => {
+  await api.forgotNumber($('#forgot-email').value);
+  accountMsg('If that email has a profile, its number is on its way.');
+});
+$('#logout').addEventListener('click', async () => {
+  try { await api.logout(); } catch { /* logged out anyway */ }
+  profile = null;
+  pictures.length = 0;
+  current = null;
+  $('#work').hidden = true;
+  renderAccount();
+  renderList();
+});
+
+async function finishEmailLogin(token) {
+  history.replaceState(null, '', '#/make');
+  route();
+  try {
+    await api.verifyLink(token);
+    await refreshProfile();
+    accountMsg('Logged in.');
+  } catch (e) {
+    accountMsg(e.message, true);
+  }
+}
+
+// ---------- progress photos ----------
+async function renderPhotos() {
+  const pic = current;
+  const can = !!pic?.serverId;
+  $('#photos-area').hidden = !can;
+  $('#photos-locked').hidden = can || profile === undefined;
+  $('#take-photo').hidden = !hasCamera();
+  if (!can) return;
+  const ul = $('#photos');
+  let list;
+  try { list = await api.photos(pic.serverId); } catch (e) { $('#photo-msg').textContent = e.message; return; }
+  if (current !== pic) return;
+  ul.replaceChildren(...list.slice().reverse().map((ph) => {
+    const li = document.createElement('li');
+    const b = document.createElement('button');
+    const img = new Image(); img.src = ph.imageUrl; img.alt = 'Progress photo'; img.loading = 'lazy';
+    const when = document.createElement('span');
+    when.textContent = new Date(ph.createdAt * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    b.append(img, when);
+    b.onclick = () => viewPhoto(ph, when.textContent);
+    li.append(b);
+    return li;
+  }));
+  if (!list.length) {
+    const li = document.createElement('li');
+    li.className = 'note';
+    li.textContent = 'No photos yet. Take one as you go to see your painting come together.';
+    ul.replaceChildren(li);
+  }
+}
+
+function viewPhoto(ph, when) {
+  const d = $('#photo-view');
+  d.querySelector('img').src = ph.imageUrl;
+  d.querySelector('.when').textContent = when;
+  const del = d.querySelector('.delete');
+  del.hidden = profile?.access !== 'email';
+  del.onclick = async () => {
+    try { await api.deletePhoto(ph.id); d.close(); renderPhotos(); } catch (e) { $('#photo-msg').textContent = e.message; }
+  };
+  d.querySelector('.close').onclick = () => d.close();
+  d.showModal();
+}
+
+async function savePhoto(blob, source) {
+  const pic = current;
+  $('#photo-msg').textContent = 'Saving photo…';
+  try {
+    const { blob: jpeg } = await prepareUpload(blob);
+    const f = new FormData();
+    f.set('image', jpeg, 'photo.jpg');
+    f.set('source', source);
+    await api.addPhoto(pic.serverId, f);
+    if (pic.status === 'ready') { pic.status = 'in_progress'; $('#picture-status').value = 'in_progress'; renderList(); }
+    $('#photo-msg').textContent = 'Photo saved.';
+    renderPhotos();
+  } catch (e) {
+    $('#photo-msg').textContent = e.message;
+  }
+}
+
+$('#take-photo').addEventListener('click', async () => {
+  const blob = await takePhoto();
+  if (blob) savePhoto(blob, 'camera');
+});
+$('#photo-file').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (file) savePhoto(file, 'upload');
+});
+
+// ---------- start ----------
+route();
+refreshProfile();
