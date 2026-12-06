@@ -94,7 +94,10 @@
           <span>Number of colours <output id="count-out">12</output></span>
           <input type="range" id="count" min="2" max="30" value="12">
         </label>
+        <button id="enter-vr" class="primary" hidden>Paint in VR</button>
         <button id="edit-order">Edit colour order</button>
+        <button id="kit-button">Use a kit's colour key</button>
+        <button id="kit-off" class="link" hidden>Stop using kit colours</button>
         <label class="status-pick" id="status-pick" hidden>
           <span>Status</span>
           <select id="picture-status">
@@ -161,6 +164,19 @@
       <button id="sort-area">Most used first</button>
       <span class="spacer"></span>
       <button id="order-done" class="primary">Done</button>
+    </div>
+  </dialog>
+
+  <dialog id="kit-dialog" class="kit">
+    <h2>Use a kit's colour key</h2>
+    <p id="kit-step"></p>
+    <canvas id="kit-canvas"></canvas>
+    <div id="kit-chips" class="kit-chips"></div>
+    <div class="dialog-actions">
+      <button id="kit-undo">Undo</button>
+      <span class="spacer"></span>
+      <button id="kit-cancel">Cancel</button>
+      <button id="kit-done" class="primary">Done</button>
     </div>
   </dialog>
 

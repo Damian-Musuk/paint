@@ -39,3 +39,14 @@ test('colour order helpers', () => {
   assert.deepEqual(move([0, 1, 2, 3], 0, 2), [1, 2, 0, 3]);
   assert.deepEqual(numberOf([2, 0, 1]), [2, 3, 1]);
 });
+
+test('a fixed kit palette keeps every colour and its number, even unused ones', () => {
+  const w = 120, h = 80;
+  const kit = [[40, 60, 180], [10, 10, 10], [200, 40, 40], [240, 210, 40]];
+  const r = makePaintByNumbers(synthetic(w, h), w, h, 99, { palette: kit });
+  assert.deepEqual(r.palette, kit);
+  assert.equal(r.area[1], 0, 'black is in the key but not the picture');
+  // left half is red, so it gets kit number 3 (index 2)
+  assert.equal(r.labels[10 * w + 5], 2);
+  assert.equal(r.labels[10 * w + w - 5], 0);
+});

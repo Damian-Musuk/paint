@@ -195,6 +195,7 @@ function pictureOut(p) {
     id: p.id, name: p.name, width: p.width, height: p.height, colours: p.colours,
     order: p.colour_order ? JSON.parse(p.colour_order) : null, status: p.status,
     lastColour: p.last_colour, alignment: p.alignment ? JSON.parse(p.alignment) : null,
+    kit: p.kit ? JSON.parse(p.kit) : null,
     createdAt: p.created_at, updatedAt: p.updated_at, photoCount: p.photo_count ?? 0,
     imageUrl: `/api/pictures/${p.id}/image`,
   };
@@ -267,6 +268,7 @@ async function updatePicture(request, env, s, id) {
     if (body.lastColour !== null && !(Number.isInteger(body.lastColour) && body.lastColour >= 0 && body.lastColour < 30)) throw new HttpError(400, 'Bad colour.');
     set.last_colour = body.lastColour;
   }
+  if (body.kit !== undefined) set.kit = body.kit === null ? null : JSON.stringify(validKit(body.kit));
   if (body.alignment !== undefined) {
     const text = JSON.stringify(body.alignment);
     if (text.length > 4000) throw new HttpError(400, 'Alignment is too large.');
@@ -278,6 +280,19 @@ async function updatePicture(request, env, s, id) {
       .bind(...keys.map((k) => set[k]), now(), p.id).run();
   }
   return json({ picture: pictureOut(await ownPicture(env, s, p.id)) });
+}
+
+function validKit(kit) {
+  const byte = (v) => Number.isInteger(v) && v >= 0 && v <= 255;
+  const unit = (v) => typeof v === 'number' && v >= 0 && v <= 1;
+  const p = kit?.palette, c = kit?.crop;
+  if (!Array.isArray(p) || p.length < 2 || p.length > 30 || !p.every((x) => Array.isArray(x) && x.length === 3 && x.every(byte))) {
+    throw new HttpError(400, 'A kit needs 2 to 30 colours.');
+  }
+  if (!c || ![c.x, c.y, c.w, c.h].every(unit) || c.w < 0.05 || c.h < 0.05 || c.x + c.w > 1.0001 || c.y + c.h > 1.0001) {
+    throw new HttpError(400, 'The crop is not valid.');
+  }
+  return { palette: p, crop: { x: c.x, y: c.y, w: c.w, h: c.h } };
 }
 
 async function deletePicture(env, s, id) {

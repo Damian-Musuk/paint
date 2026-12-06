@@ -160,3 +160,17 @@ test('email sending is limited per address', async () => {
   for (let i = 0; i < 3; i++) assert.equal((await c.call('POST', '/api/number/forgot', { email: 'a@example.com' })).status, 200);
   assert.equal((await c.call('POST', '/api/number/forgot', { email: 'a@example.com' })).status, 429);
 });
+
+test('a picture can store a kit colour key and crop', async () => {
+  const env = fakeEnv();
+  const c = client(env);
+  await c.call('POST', '/api/login/number', { number: await newProfile(env) });
+  const id = (await c.call('POST', '/api/pictures', upload())).body.picture.id;
+  const kit = { palette: [[1, 2, 3], [250, 250, 250], [9, 9, 9]], crop: { x: 0.1, y: 0.05, w: 0.8, h: 0.7 } };
+  const r = await c.call('PATCH', `/api/pictures/${id}`, { kit });
+  assert.equal(r.status, 200);
+  assert.deepEqual(r.body.picture.kit, kit);
+  assert.equal((await c.call('PATCH', `/api/pictures/${id}`, { kit: { palette: [[1, 2, 3]], crop: kit.crop } })).status, 400);
+  assert.equal((await c.call('PATCH', `/api/pictures/${id}`, { kit: { ...kit, crop: { x: 0.5, y: 0, w: 0.8, h: 1 } } })).status, 400);
+  assert.equal((await c.call('PATCH', `/api/pictures/${id}`, { kit: null })).body.picture.kit, null);
+});

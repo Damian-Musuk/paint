@@ -3,6 +3,7 @@ import { hex, rgbToLab } from './lib/color.js';
 import { lightToDark, move, numberOf } from './lib/order.js';
 import { api } from './api.js';
 import { takePhoto, hasCamera } from './camera.js';
+import { isARSupported, preload as preloadVR, startVR } from './vr.js';
 
 const $ = (sel) => document.querySelector(sel);
 const PREVIEW_SIZE = 360;
@@ -36,22 +37,29 @@ worker.onmessage = (e) => {
   if (cb) cb(e.data.result);
 };
 function run(pic, size, recipes) {
-  const img = scaled(pic.bitmap, size);
+  const img = scaled(pic.bitmap, size, pic.kit?.crop);
   const id = ++jobId;
   pic.job = id;
   return new Promise((resolve) => {
     pending.set(id, (r) => resolve(pic.job === id ? r : null));
-    worker.postMessage({ id, rgba: img.data, w: img.width, h: img.height, colours: pic.colours, recipes }, [img.data.buffer]);
+    worker.postMessage({ id, rgba: img.data, w: img.width, h: img.height, colours: pic.colours, recipes, palette: pic.kit?.palette }, [img.data.buffer]);
   });
 }
 
-function scaled(bitmap, max) {
-  const s = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
-  const w = Math.max(1, Math.round(bitmap.width * s)), h = Math.max(1, Math.round(bitmap.height * s));
+// The part of the picture that is painted: all of it, or a kit's crop (0..1 of the image).
+function cropRect(bitmap, crop) {
+  const c = crop || { x: 0, y: 0, w: 1, h: 1 };
+  return { sx: c.x * bitmap.width, sy: c.y * bitmap.height, sw: c.w * bitmap.width, sh: c.h * bitmap.height };
+}
+
+function scaled(bitmap, max, crop) {
+  const { sx, sy, sw, sh } = cropRect(bitmap, crop);
+  const s = Math.min(1, max / Math.max(sw, sh));
+  const w = Math.max(1, Math.round(sw * s)), h = Math.max(1, Math.round(sh * s));
   const c = new OffscreenCanvas(w, h);
   const ctx = c.getContext('2d');
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(bitmap, 0, 0, w, h);
+  ctx.drawImage(bitmap, sx, sy, sw, sh, 0, 0, w, h);
   return ctx.getImageData(0, 0, w, h);
 }
 
@@ -122,7 +130,7 @@ async function loadProfilePictures() {
   for (const sp of list) {
     pictures.push({
       id: sp.id, serverId: sp.id, name: sp.name, bitmap: null, thumb: sp.imageUrl, colours: sp.colours,
-      savedOrder: sp.order, savedColour: sp.lastColour, status: sp.status, photoCount: sp.photoCount,
+      savedOrder: sp.order, savedColour: sp.lastColour, status: sp.status, photoCount: sp.photoCount, kit: sp.kit,
       order: null, result: null, selected: null,
     });
   }
@@ -176,8 +184,7 @@ function renderList() {
 async function select(pic) {
   current = pic;
   $('#work').hidden = false;
-  $('#count').value = pic.colours;
-  $('#count-out').textContent = pic.colours;
+  renderKitControls();
   $('#status-pick').hidden = !pic.serverId;
   $('#picture-status').value = pic.status || 'ready';
   renderList();
@@ -217,7 +224,12 @@ async function rebuild(full) {
     pic.savedOrder = undefined;
     pic.restoreColour = pic.savedColour != null && pic.savedColour < r.palette.length ? pic.savedColour : null;
   }
-  if (!full || !pic.orderEdited || !pic.order || pic.order.length !== r.palette.length) {
+  if (pic.kit) {
+    // A kit's numbers are fixed: colour i is the kit's number i + 1.
+    if (!pic.order || pic.order.length !== r.palette.length || pic.order.some((v, i) => v !== i)) pic.selected = null;
+    pic.order = r.palette.map((_, i) => i);
+    pic.orderEdited = false;
+  } else if (!full || !pic.orderEdited || !pic.order || pic.order.length !== r.palette.length) {
     pic.order = lightToDark(r.palette);
     pic.orderEdited = false;
     pic.selected = null;
@@ -269,7 +281,8 @@ function draw(ctx, pic, scale, viewMode, selected) {
   ctx.imageSmoothingEnabled = false;
   if (viewMode === 'original') {
     ctx.imageSmoothingEnabled = true;
-    ctx.drawImage(pic.bitmap, 0, 0, W, H);
+    const { sx, sy, sw, sh } = cropRect(pic.bitmap, pic.kit?.crop);
+    ctx.drawImage(pic.bitmap, sx, sy, sw, sh, 0, 0, W, H);
     ctx.restore();
     return;
   }
@@ -468,6 +481,7 @@ function choose(colour) {
   const pic = current;
   pic.selected = pic.selected === colour ? null : colour;
   if (pic.selected != null) { pic.savedColour = pic.selected; save(pic, { lastColour: pic.selected }, 1200); }
+  vr?.setSelected(pic.selected);
   click();
   const centre = $('#ring .centre');
   centre?.classList.remove('flash');
@@ -807,3 +821,175 @@ $('#photo-file').addEventListener('change', (e) => {
 // ---------- start ----------
 route();
 refreshProfile();
+
+// ---------- kit colour key ----------
+// For a store-bought kit: crop its reference picture to the painted area and tap the
+// key's colours in number order. The picture is then split into exactly those colours,
+// numbered like the kit, so the highlighted areas match the lines printed on the canvas.
+function renderKitControls() {
+  const pic = current;
+  const kit = !!pic?.kit;
+  $('#count').disabled = kit;
+  $('#count').value = pic?.colours ?? 12;
+  $('#count-out').textContent = kit ? `${pic.kit.palette.length} (kit)` : pic?.colours ?? 12;
+  $('#edit-order').disabled = kit;
+  $('#edit-order').title = kit ? "A kit's numbers are fixed" : '';
+  $('#kit-button').textContent = kit ? 'Change kit colours' : "Use a kit's colour key";
+  $('#kit-off').hidden = !kit;
+}
+
+const kitDialog = $('#kit-dialog');
+const kitCanvas = $('#kit-canvas');
+let kitDraft = null;
+
+function kitScale() {
+  const b = current.bitmap;
+  const maxW = Math.min(kitDialog.clientWidth - 48 || 800, 900), maxH = innerHeight * 0.62;
+  return Math.min(maxW / b.width, maxH / b.height);
+}
+
+function drawKit() {
+  const b = current.bitmap, s = kitScale();
+  kitCanvas.width = Math.round(b.width * s);
+  kitCanvas.height = Math.round(b.height * s);
+  const c = kitCanvas.getContext('2d');
+  c.drawImage(b, 0, 0, kitCanvas.width, kitCanvas.height);
+  const cr = kitDraft.crop || kitDraft.dragging;
+  if (cr) {
+    const x = cr.x * kitCanvas.width, y = cr.y * kitCanvas.height, w = cr.w * kitCanvas.width, h = cr.h * kitCanvas.height;
+    c.fillStyle = 'rgba(0,0,0,0.45)';
+    c.fillRect(0, 0, kitCanvas.width, y);
+    c.fillRect(0, y + h, kitCanvas.width, kitCanvas.height - y - h);
+    c.fillRect(0, y, x, h);
+    c.fillRect(x + w, y, kitCanvas.width - x - w, h);
+    c.setLineDash([8, 6]); c.strokeStyle = '#fff'; c.lineWidth = 2; c.strokeRect(x, y, w, h); c.setLineDash([]);
+  }
+  kitDraft.points.forEach((p, i) => {
+    const x = p.x * kitCanvas.width, y = p.y * kitCanvas.height;
+    c.fillStyle = '#fff'; c.beginPath(); c.arc(x, y, 11, 0, Math.PI * 2); c.fill();
+    c.fillStyle = '#1f1d1a'; c.font = '600 12px system-ui'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillText(String(i + 1), x, y + 1);
+  });
+  $('#kit-step').textContent = !kitDraft.crop
+    ? 'Step 1: drag a box around the painted picture only (not the border or the colour key).'
+    : `Step 2: tap the colour key's swatches in number order. Next: colour ${kitDraft.points.length + 1}.`;
+  $('#kit-chips').innerHTML = kitDraft.points.map((p, i) => `<span class="kit-chip"><span class="dot" style="background:${hex(p.rgb)}"></span>${i + 1}</span>`).join('');
+  $('#kit-undo').disabled = !kitDraft.crop;
+  $('#kit-done').disabled = !kitDraft.crop || kitDraft.points.length < 2;
+}
+
+function sampleColour(u, v) {
+  const b = current.bitmap, R = 4;
+  const x = Math.round(u * b.width), y = Math.round(v * b.height);
+  const c = new OffscreenCanvas(R * 2 + 1, R * 2 + 1);
+  const ctx = c.getContext('2d');
+  ctx.drawImage(b, x - R, y - R, R * 2 + 1, R * 2 + 1, 0, 0, R * 2 + 1, R * 2 + 1);
+  const d = ctx.getImageData(0, 0, R * 2 + 1, R * 2 + 1).data;
+  const sum = [0, 0, 0];
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { sum[0] += d[i]; sum[1] += d[i + 1]; sum[2] += d[i + 2]; n++; }
+  return sum.map((v2) => Math.round(v2 / Math.max(1, n)));
+}
+
+function kitPoint(ev) {
+  const rect = kitCanvas.getBoundingClientRect();
+  return { u: Math.min(1, Math.max(0, (ev.clientX - rect.left) / rect.width)), v: Math.min(1, Math.max(0, (ev.clientY - rect.top) / rect.height)) };
+}
+
+kitCanvas.addEventListener('pointerdown', (ev) => {
+  const p = kitPoint(ev);
+  if (kitDraft.crop) {
+    kitDraft.points.push({ x: p.u, y: p.v, rgb: sampleColour(p.u, p.v) });
+    drawKit();
+    return;
+  }
+  kitCanvas.setPointerCapture(ev.pointerId);
+  kitDraft.start = p;
+});
+kitCanvas.addEventListener('pointermove', (ev) => {
+  if (!kitDraft?.start) return;
+  const p = kitPoint(ev), s = kitDraft.start;
+  kitDraft.dragging = { x: Math.min(s.u, p.u), y: Math.min(s.v, p.v), w: Math.abs(p.u - s.u), h: Math.abs(p.v - s.v) };
+  drawKit();
+});
+kitCanvas.addEventListener('pointerup', () => {
+  if (!kitDraft?.start) return;
+  const d = kitDraft.dragging;
+  kitDraft.start = null;
+  kitDraft.dragging = null;
+  if (d && d.w > 0.05 && d.h > 0.05) kitDraft.crop = d;
+  drawKit();
+});
+
+$('#kit-button').addEventListener('click', () => {
+  if (!current?.bitmap) return;
+  kitDraft = { crop: null, points: [] };
+  kitDialog.showModal();
+  drawKit();
+});
+$('#kit-undo').addEventListener('click', () => {
+  if (kitDraft.points.length) kitDraft.points.pop(); else kitDraft.crop = null;
+  drawKit();
+});
+$('#kit-cancel').addEventListener('click', () => kitDialog.close());
+$('#kit-done').addEventListener('click', () => {
+  const pic = current;
+  pic.kit = { palette: kitDraft.points.map((p) => p.rgb), crop: kitDraft.crop };
+  pic.colours = pic.kit.palette.length;
+  pic.selected = null;
+  pic.savedColour = null;
+  kitDialog.close();
+  save(pic, { kit: pic.kit, colours: pic.colours, order: null, lastColour: null }, 0);
+  renderKitControls();
+  rebuild(true);
+});
+$('#kit-off').addEventListener('click', () => {
+  const pic = current;
+  pic.kit = null;
+  pic.colours = Math.min(30, Math.max(2, pic.colours));
+  pic.selected = null;
+  save(pic, { kit: null, order: null, lastColour: null }, 0);
+  renderKitControls();
+  rebuild(true);
+});
+
+// ---------- paint in VR ----------
+let vr = null;
+isARSupported().then((ok) => {
+  if (!ok) return;
+  $('#enter-vr').hidden = false;
+  preloadVR();
+});
+
+$('#enter-vr').addEventListener('click', async () => {
+  const pic = current;
+  if (!pic?.result?.recipes) { setStatus('Wait for the picture to finish, then try again.'); return; }
+  try {
+    vr = await startVR({
+      result: pic.result,
+      order: pic.order,
+      selected: pic.selected,
+      isKit: !!pic.kit,
+      hand: settings.hand,
+      click,
+      describe: (colour) => {
+        const rec = pic.result.recipes?.[colour];
+        return rec ? describeRecipe(rec.percents) : '';
+      },
+      onSelect: (colour) => {
+        pic.selected = colour;
+        if (colour != null) { pic.savedColour = colour; save(pic, { lastColour: colour }, 1200); }
+        if (pic.status === 'ready' && pic.serverId) {
+          pic.status = 'in_progress';
+          $('#picture-status').value = 'in_progress';
+          save(pic, { status: 'in_progress' }, 0);
+          renderList();
+        }
+        if (current === pic) renderAll();
+      },
+      onExit: () => { vr = null; setStatus('Back from VR.'); },
+    });
+  } catch (e) {
+    setStatus(`Could not start VR: ${e.message}`);
+  }
+});
