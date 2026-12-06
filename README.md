@@ -57,6 +57,6 @@ npm test
 
 ## Deploy (Cloudflare Workers)
 
-The repository is connected to Cloudflare Workers Builds, so every push to `main` deploys. The first deploy creates the `paint` D1 database and the `paint-pictures` R2 bucket, and the Worker creates its tables on its first request.
+The repository is connected to Cloudflare Workers Builds, so every push to `main` deploys. The `paint` D1 database is linked by its id in `wrangler.jsonc`; the deploy creates the `paint-pictures` R2 bucket if it is missing, and the Worker creates its tables on its first request.
 
 Email needs one more step: make a free [Resend](https://resend.com) account, verify the `damian-mus.uk` domain there, and add `RESEND_API_KEY` as a secret on the Worker (Cloudflare dashboard: Workers > paint > Settings > Variables and Secrets, or `npx wrangler secret put RESEND_API_KEY`). Until then, emails are only written to the Worker's logs (Workers > paint > Logs).

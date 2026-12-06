@@ -11,9 +11,8 @@
     "run_worker_first": ["/api/*"]
   },
   "d1_databases": [
-    // No database_id: on the first deploy Wrangler creates the "paint" database and links it.
-    // The Worker creates its own tables (src/schema.js).
-    { "binding": "DB", "database_name": "paint" }
+    // The Worker creates its own tables on first use (src/schema.js).
+    { "binding": "DB", "database_name": "paint", "database_id": "7c7f19d1-7112-4cc5-b10d-60c1fc73df61" }
   ],
   // Created on the first deploy if it doesn't exist yet.
   "r2_buckets": [{ "binding": "PICTURES", "bucket_name": "paint-pictures" }],
