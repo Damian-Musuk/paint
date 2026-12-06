@@ -59,3 +59,34 @@ export function makeDwell({ radius = 0.008, ms = 900 } = {}) {
     reset() { anchor = null; },
   };
 }
+
+// Before a touch counts as the next corner, check it fits the corners so far, so a stray
+// hold (a resting hand, a reach for the panel) is ignored. Corners come in the order
+// top-left, top-right, bottom-right, bottom-left. Returns '' when it fits, else why not.
+export function cornerProblem(corners, p) {
+  const i = corners.length;
+  if (i === 0) return '';
+  const prev = corners[i - 1];
+  const d = distance(prev, p);
+  if (d < 0.08) return 'That is too close to the last corner.';
+  if (d > 1.6) return 'That is too far from the last corner.';
+  const step = sub(p, prev);
+  if (i === 1) {
+    // Top-right: across from top-left, at about the same height.
+    if (Math.abs(step[1]) > 0.35 * d) return 'The top-right corner should be level with the top-left one.';
+  }
+  if (i === 2) {
+    // Bottom-right: straight down from top-right, square to the top edge.
+    const top = sub(prev, corners[0]);
+    const cos = dot(top, step) / (len(top) * d);
+    if (Math.abs(cos) > 0.3) return 'The bottom-right corner should be straight down from the top-right one.';
+    if (step[1] > -0.5 * d) return 'The bottom-right corner should be below the top-right one.';
+  }
+  if (i === 3) {
+    // Bottom-left: where the other three say it must be.
+    const expected = add(corners[0], sub(corners[2], corners[1]));
+    const off = distance(expected, p);
+    if (off > Math.max(0.05, 0.08 * distance(corners[0], corners[2]))) return `That is ${Math.round(off * 100)} cm from where the bottom-left corner should be.`;
+  }
+  return '';
+}
