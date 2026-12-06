@@ -22,6 +22,7 @@ test('points in a line make no circle, and stray rim touches are refused', () =>
   assert.match(rimProblem([[0, 1, 0], [0.1, 1, 0]], [0.2, 1.001, 0]), /line/);
   assert.match(rimProblem([[0, 1, 0], [0.06, 1, 0]], [0.03, 1.04, 0]), /smaller/);
   assert.equal(rimProblem([[0.12, 1, 0], [0, 1.12, 0]], [-0.12, 1, 0]), '');
+  assert.match(rimProblem([[0.3, 1, 0], [0, 1.3, 0]], [-0.3, 1, 0]), /60 cm across/);
 });
 
 test('the ring\'s top leans toward up, whatever the tilt', () => {

@@ -659,7 +659,7 @@ export async function startVR(opts) {
     shown: false, center: new THREE.Vector3(), normal: new THREE.Vector3(0, 0, 1), top: new THREE.Vector3(0, 1, 0),
     spin: 0, selPos: Math.max(0, state.order.indexOf(state.selected)), flashAt: -1e9, pending: null,
   };
-  if (saved?.radius) {
+  if (saved?.radius && saved.radius <= 0.25) { // larger fits came from stray touches
     pal.radius = saved.radius;
     pal.turn = saved.turn || 0;
     if (saved.pinned) {
@@ -899,7 +899,7 @@ export async function startVR(opts) {
   let lastFrameTime = 0;
   function updatePalette(time, frame) {
     const dt = lastFrameTime ? time - lastFrameTime : 16;
-    if (!pal.fit || state.mode === 'palette' || !state.rect) { palette.visible = false; return; }
+    if (!pal.fit || state.mode !== 'paint' || !state.rect) { palette.visible = false; card.mesh.visible = false; return; }
     let target = null;
     if (pal.pinned) {
       if (pal.restored) {
@@ -1135,6 +1135,16 @@ export async function startVR(opts) {
     return hit.object.userData.panel.press(hit.uv.x, 1 - hit.uv.y);
   }
 
+  // A fingertip reaching for a panel button must not tap a number on the ring on its way.
+  function nearAnyPanel(p) {
+    return panels.some((panel) => {
+      if (!panel.mesh.visible || panel === card) return false;
+      local.copy(p);
+      panel.mesh.worldToLocal(local);
+      return Math.abs(local.z) < 0.1 && Math.abs(local.x) < panel.w / 2 + 0.04 && Math.abs(local.y) < panel.h / 2 + 0.04;
+    });
+  }
+
   // ---------- frame loop ----------
   const local = new THREE.Vector3();
   function frame(time, xrFrame) {
@@ -1190,7 +1200,7 @@ export async function startVR(opts) {
     // the ring: only the brush hand taps it (the other hand is holding the palette)
     if (state.mode === 'paint' && !pressed) {
       const t = ts.find((x) => x.side === brushSide);
-      if (t) tapRing(t.p);
+      if (t && !nearAnyPanel(t.p)) tapRing(t.p);
     }
 
     // corners and palette edge: hold the brush-hand fingertip still (or the other hand's,
