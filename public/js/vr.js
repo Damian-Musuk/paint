@@ -789,8 +789,20 @@ export async function startVR(opts) {
     plateTexture.needsUpdate = true;
   }
 
+  // Where the info panel goes: under the canvas, or (while fitting the palette, which is
+  // held low in front) beside the canvas on the brush-hand side, out of the palette's way.
+  function placeInfo() {
+    const rect = state.rect;
+    if (!rect) return;
+    if (state.mode === 'palette') {
+      const side = brushSide === 'right' ? 1 : -1;
+      placeOnCanvas(info.mesh, rect, side * (rect.width / 2 + 0.04 + info.w / 2), rect.height / 2 - info.h / 2, 0.01);
+    } else placeOnCanvas(info.mesh, rect, 0, -(rect.height / 2 + 0.03 + info.h / 2), 0.01);
+  }
+
   function startPalette() {
     state.mode = 'palette';
+    placeInfo();
     state.hint = '';
     state.editOrder = false;
     pal.touches = [];
@@ -1066,6 +1078,7 @@ export async function startVR(opts) {
   // ---------- painting ----------
   function startPaint() {
     state.mode = 'paint';
+    placeInfo();
     rimMarkers.clear();
     refresh();
   }
