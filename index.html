@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AR Paint by Numbers</title>
+  <meta name="description" content="Turn any photo into a paint-by-numbers guide with mixing recipes for red, yellow, blue, black and white acrylics.">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%23f4efe6' stroke='%23222' stroke-width='2'/%3E%3Ccircle cx='10' cy='12' r='3' fill='%23d33'/%3E%3Ccircle cx='17' cy='9' r='3' fill='%23f5c400'/%3E%3Ccircle cx='23' cy='14' r='3' fill='%231a56b0'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="top">
+    <a href="#/" class="brand">AR Paint by Numbers</a>
+    <span class="tag">Phase 1 preview</span>
+  </header>
+
+  <!-- Front page -->
+  <main id="home" class="view">
+    <section class="hero">
+      <h1>Paint any photo, number by number</h1>
+      <p>Turn a picture into a paint-by-numbers guide, with a recipe for every colour from red, yellow, blue, black and white acrylics.</p>
+      <div class="choices">
+        <a class="choice" href="#/make" id="choose-vr">
+          <strong>Paint with VR headset</strong>
+          <span>Meta Quest 3. Start here on your computer or phone: make the picture, then open it in the headset.</span>
+        </a>
+        <div class="choice disabled" aria-disabled="true">
+          <strong>Paint with phone (AR)</strong>
+          <span>Coming soon</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Picture maker -->
+  <main id="make" class="view" hidden>
+    <aside class="side">
+      <label class="upload" id="drop">
+        <input type="file" id="file" accept="image/*" multiple hidden>
+        <strong>Upload pictures</strong>
+        <span>Choose one or several, or drop them here</span>
+      </label>
+      <button class="link" id="sample">Or try a sample picture</button>
+      <ul id="pictures" class="pictures" aria-label="Your pictures"></ul>
+      <p class="note">Pictures stay on this device for now. Saving them to your profile, and seeing them in the Quest, comes with profiles.</p>
+    </aside>
+
+    <section class="work" id="work" hidden>
+      <div class="controls">
+        <label class="count">
+          <span>Number of colours <output id="count-out">12</output></span>
+          <input type="range" id="count" min="2" max="30" value="12">
+        </label>
+        <button id="edit-order">Edit colour order</button>
+        <fieldset class="hand">
+          <legend>Hand</legend>
+          <label><input type="radio" name="hand" value="right" checked> Right-handed</label>
+          <label><input type="radio" name="hand" value="left"> Left-handed</label>
+        </fieldset>
+        <div class="mypaints" title="Recipes only use these paints">
+          <span>My paints</span>
+          <span id="paint-dots"></span>
+        </div>
+      </div>
+
+      <div class="stage">
+        <div class="picture">
+          <div class="tabs" role="tablist">
+            <button role="tab" data-mode="numbers" aria-selected="true">Numbered</button>
+            <button role="tab" data-mode="colour" aria-selected="false">Coloured</button>
+            <button role="tab" data-mode="original" aria-selected="false">Original</button>
+            <span class="spacer"></span>
+            <span id="status" class="status"></span>
+            <button id="download">Download PNG</button>
+          </div>
+          <div class="canvas-wrap"><canvas id="canvas"></canvas></div>
+          <p class="hint">Tap a number on the palette, the key or the picture to highlight its areas.</p>
+        </div>
+
+        <div class="palette">
+          <div id="working" class="working">Tap a number</div>
+          <svg id="ring" viewBox="0 0 360 360" role="group" aria-label="Ring palette"></svg>
+          <div id="recipe" class="recipe"></div>
+          <p class="tip">Acrylics dry slightly darker, so mix a shade lighter than the swatch.</p>
+        </div>
+      </div>
+
+      <h2 class="keyhead">Colour key</h2>
+      <ol id="key" class="key"></ol>
+    </section>
+  </main>
+
+  <dialog id="order-dialog">
+    <h2>Edit colour order</h2>
+    <p>Drag the colours left or right; the numbers follow the new order. To match pots you have already mixed, drag each colour to its pot's number.</p>
+    <div class="strip" id="strip"></div>
+    <div class="dialog-actions">
+      <button id="sort-light">Light to dark</button>
+      <button id="sort-area">Most used first</button>
+      <span class="spacer"></span>
+      <button id="order-done" class="primary">Done</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
