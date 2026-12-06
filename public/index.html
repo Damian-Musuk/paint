@@ -37,12 +37,13 @@
     <aside class="side">
       <section id="account" class="account" hidden>
         <div id="signed-out">
-          <form id="number-form" class="numberform">
-            <label for="number-input"><strong>Enter your 6-digit number</strong></label>
+          <form id="code-form" class="stack">
+            <input type="email" id="login-email" placeholder="Email address" autocomplete="email" required>
             <div class="row">
-              <input id="number-input" inputmode="numeric" autocomplete="off" maxlength="7" placeholder="123456" pattern="\d{3} ?\d{3}" required>
-              <button class="primary">Go</button>
+              <input id="login-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="6-digit code" pattern="\d{6}" required>
+              <button class="primary">Log in</button>
             </div>
+            <button type="button" id="request-code">Email me a sign-in code</button>
             <label class="check"><input type="checkbox" id="remember"> <span id="remember-label">Remember me on this device</span></label>
           </form>
           <details>
@@ -50,28 +51,13 @@
             <form id="create-form" class="stack">
               <input type="email" id="create-email" placeholder="Email address" autocomplete="email" required>
               <input id="create-name" placeholder="Display name" maxlength="60" required>
-              <small>We email your number. Your email is never shown publicly.</small>
+              <small>We email you a one-time sign-in code. Your email is never shown publicly.</small>
               <button class="primary">Create profile</button>
-            </form>
-          </details>
-          <details>
-            <summary>Log in with email</summary>
-            <form id="link-form" class="stack">
-              <input type="email" id="link-email" placeholder="Email address" autocomplete="email" required>
-              <small>Needed to change settings and delete pictures.</small>
-              <button>Email me a login link</button>
-            </form>
-          </details>
-          <details>
-            <summary>Forgotten your number?</summary>
-            <form id="forgot-form" class="stack">
-              <input type="email" id="forgot-email" placeholder="Email address" autocomplete="email" required>
-              <button>Send my number</button>
             </form>
           </details>
         </div>
         <div id="signed-in" hidden>
-          <div class="who"><strong id="who-name"></strong> <span id="who-number"></span></div>
+          <div class="who"><strong id="who-name"></strong></div>
           <p id="who-access" class="small"></p>
           <button class="link" id="logout">Not you? Log out</button>
         </div>

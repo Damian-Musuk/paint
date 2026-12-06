@@ -10,14 +10,14 @@ export const MIGRATIONS = [
 -- Profiles, sign-in, saved pictures and progress photos.
 CREATE TABLE IF NOT EXISTS profiles (
   id TEXT PRIMARY KEY,
-  number TEXT NOT NULL UNIQUE,          -- random 6-digit profile number
+  number TEXT NOT NULL UNIQUE,          -- legacy field; no longer used for sign-in
   email TEXT NOT NULL UNIQUE,           -- lower-cased, never shown publicly
   display_name TEXT NOT NULL,
   hand TEXT NOT NULL DEFAULT 'right',
   created_at INTEGER NOT NULL
 );
 
--- kind: 'email' (full access, from an email login link) or 'number' (view and paint only)
+-- kind is retained for compatibility; all newly verified email sessions have full access.
 CREATE TABLE IF NOT EXISTS sessions (
   token_hash TEXT PRIMARY KEY,
   profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
@@ -34,7 +34,7 @@ CREATE TABLE IF NOT EXISTS login_links (
   used_at INTEGER
 );
 
--- Failed number tries and emails sent, counted per key in a time window.
+-- Email sends and code verification attempts, counted per key in a time window.
 CREATE TABLE IF NOT EXISTS rate_limits (
   key TEXT PRIMARY KEY,
   count INTEGER NOT NULL,
@@ -79,6 +79,22 @@ CREATE INDEX IF NOT EXISTS photos_picture ON photos(picture_id, created_at);
     id: 3,
     // A photo of a kit's printed canvas, used to trace its areas (R2 key).
     sql: `ALTER TABLE pictures ADD COLUMN canvas_key TEXT;`,
+  },
+  {
+    id: 4,
+    sql: `
+-- Invalidate the old reusable profile numbers and login links, and end legacy sessions.
+UPDATE profiles SET number = 'retired-' || id;
+DELETE FROM sessions;
+DROP TABLE login_links;
+
+-- Only a keyed digest is persisted; one outstanding code is allowed per profile.
+CREATE TABLE login_codes (
+  profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE,
+  code_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+`,
   },
 ];
 

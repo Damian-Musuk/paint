@@ -96,16 +96,14 @@ dialog p { color: var(--muted); }
 /* ---------- phase 2: profiles and photos ---------- */
 input[type="email"], input:not([type]), select { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; min-width: 0; }
 .account { margin-bottom: 18px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
-.numberform { display: grid; gap: 8px; }
-.numberform .row { display: flex; gap: 6px; }
-#number-input { width: 100%; font-size: 22px; letter-spacing: 3px; text-align: center; }
+#code-form .row { display: flex; gap: 6px; }
+#login-code { width: 100%; font-size: 22px; letter-spacing: 3px; text-align: center; }
 .check { font-size: 13px; display: flex; gap: 6px; align-items: center; }
 .account details { margin-top: 10px; font-size: 14px; }
 .account summary { cursor: pointer; color: var(--accent); }
 .stack { display: grid; gap: 8px; margin-top: 8px; }
 .stack small, .small { font-size: 12px; color: var(--muted); }
 .who { font-size: 15px; }
-#who-number { color: var(--muted); }
 .msg { font-size: 13px; color: var(--accent); min-height: 1em; margin: 8px 0 0; }
 .msg.error { color: #b3261e; }
 .pictures h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 10px 0 2px; }
