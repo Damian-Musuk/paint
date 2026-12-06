@@ -1,14 +1,18 @@
 // In-memory stand-ins for Cloudflare D1 and R2, so the API runs under node:test.
 import { DatabaseSync } from 'node:sqlite';
-import { readFileSync, readdirSync } from 'node:fs';
+import { resetSchemaCache } from '../src/schema.js';
 
 export function fakeD1() {
   const db = new DatabaseSync(':memory:');
   db.exec('PRAGMA foreign_keys = ON');
-  const dir = new URL('../migrations/', import.meta.url);
-  for (const f of readdirSync(dir).sort()) db.exec(readFileSync(new URL(f, dir), 'utf8'));
+  resetSchemaCache(); // each test gets an empty database, created by the Worker itself
   const norm = (r) => (r ? { ...r } : null);
   return {
+    async batch(stmts) {
+      db.exec('BEGIN');
+      try { for (const st of stmts) await st.run(); db.exec('COMMIT'); } catch (e) { db.exec('ROLLBACK'); throw e; }
+      return stmts.map(() => ({ success: true }));
+    },
     prepare(sql) {
       let params = [];
       const stmt = {

@@ -11,8 +11,11 @@
     "run_worker_first": ["/api/*"]
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "paint", "database_id": "REPLACE_WITH_ID_FROM_wrangler_d1_create", "migrations_dir": "migrations" }
+    // No database_id: on the first deploy Wrangler creates the "paint" database and links it.
+    // The Worker creates its own tables (src/schema.js).
+    { "binding": "DB", "database_name": "paint" }
   ],
+  // Created on the first deploy if it doesn't exist yet.
   "r2_buckets": [{ "binding": "PICTURES", "bucket_name": "paint-pictures" }],
   "vars": {
     "SITE_URL": "https://paint.damian-mus.uk",

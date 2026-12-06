@@ -39,13 +39,13 @@ The picture maker still works without logging in; pictures then stay on the devi
 | `public/js/app.js` | the page |
 | `public/js/camera.js` | progress photos from the camera |
 | `src/worker.js` | the API: profiles, login, pictures, photos |
-| `migrations/` | database tables (Cloudflare D1) |
+| `src/schema.js` | database tables (Cloudflare D1), created by the Worker on first use |
 
 The paint curves in `mixing.js` are estimates for typical student acrylics; exact paint names would let them be tuned (an open question in the spec).
 
 ## Run locally
 
-`npm run db:migrate:local` once, then `npm run dev` (Cloudflare's `wrangler dev`, with a local database and storage). Without `RESEND_API_KEY`, emails are printed in the terminal instead of sent, so you can copy the number or login link from there.
+`npm run dev` (Cloudflare's `wrangler dev`, with a local database and storage). Without `RESEND_API_KEY`, emails are printed in the terminal instead of sent, so you can copy the number or login link from there.
 
 The picture maker alone also runs from any static server pointed at `public/`.
 
@@ -57,13 +57,6 @@ npm test
 
 ## Deploy (Cloudflare Workers)
 
-One-time setup:
+The repository is connected to Cloudflare Workers Builds, so every push to `main` deploys. The first deploy creates the `paint` D1 database and the `paint-pictures` R2 bucket, and the Worker creates its tables on its first request.
 
-1. `npx wrangler login`
-2. `npx wrangler d1 create paint` and put the printed `database_id` into `wrangler.jsonc`
-3. `npx wrangler r2 bucket create paint-pictures`
-4. `npm run db:migrate`
-5. Email: make a free [Resend](https://resend.com) account, verify the `damian-mus.uk` domain there, then `npx wrangler secret put RESEND_API_KEY`
-6. `npm run deploy`. The `routes` entry attaches `paint.damian-mus.uk` as a custom domain.
-
-After that, `npm run deploy` (and `npm run db:migrate` when `migrations/` changes).
+Email needs one more step: make a free [Resend](https://resend.com) account, verify the `damian-mus.uk` domain there, and add `RESEND_API_KEY` as a secret on the Worker (Cloudflare dashboard: Workers > paint > Settings > Variables and Secrets, or `npx wrangler secret put RESEND_API_KEY`). Until then, emails are only written to the Worker's logs (Workers > paint > Logs).

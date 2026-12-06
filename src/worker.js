@@ -5,6 +5,7 @@ import {
   normaliseEmail, cleanName, parseCookies, readJson, clientIp,
 } from './lib.js';
 import { sendEmail, numberEmail, loginEmail } from './email.js';
+import { ensureSchema } from './schema.js';
 
 const COOKIE = 'pbn_session';
 const DAY = 86400;
@@ -389,6 +390,7 @@ export default {
     const url = new URL(request.url);
     if (!url.pathname.startsWith('/api/')) return env.ASSETS.fetch(request);
     try {
+      await ensureSchema(env.DB);
       return await route(request, env);
     } catch (e) {
       if (e instanceof HttpError) return json({ error: e.message, ...e.extra }, e.status);
