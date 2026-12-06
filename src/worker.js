@@ -142,20 +142,32 @@ async function loginWithNumber(request, env) {
   return json({ ok: true }, 200, { 'set-cookie': cookie });
 }
 
+async function sendLoginLink(env, profileId, displayName, email) {
+  const token = randomToken();
+  await env.DB.prepare('INSERT INTO login_links (token_hash, profile_id, expires_at) VALUES (?, ?, ?)')
+    .bind(await sha256(token), profileId, now() + LINK_MINUTES * 60).run();
+  // The link opens the page, which then posts the token: email scanners that follow
+  // links don't run the page, so they can't use up the one-time token.
+  await sendEmail(env, { to: email, ...loginEmail(env, displayName, `${env.SITE_URL}/#/login/${token}`) });
+}
+
 async function requestLoginLink(request, env) {
   const email = normaliseEmail((await readJson(request)).email);
   const ip = clientIp(request);
   await checkLimits(env, EMAIL_LIMITS(ip, email), 'Too many emails sent. Please wait an hour and try again.');
   await countLimits(env, EMAIL_LIMITS(ip, email));
   const p = await env.DB.prepare('SELECT id, display_name FROM profiles WHERE email = ?').bind(email).first();
-  if (p) {
-    const token = randomToken();
-    await env.DB.prepare('INSERT INTO login_links (token_hash, profile_id, expires_at) VALUES (?, ?, ?)')
-      .bind(await sha256(token), p.id, now() + LINK_MINUTES * 60).run();
-    // The link opens the page, which then posts the token: email scanners that follow
-    // links don't run the page, so they can't use up the one-time token.
-    await sendEmail(env, { to: email, ...loginEmail(env, p.display_name, `${env.SITE_URL}/#/login/${token}`) });
-  }
+  if (p) await sendLoginLink(env, p.id, p.display_name, email);
+  return json({ ok: true });
+}
+
+// For someone already logged in with their number: the link goes to the email address on
+// their profile (never shown or chosen here), so a guessed number can't be upgraded.
+async function requestLoginLinkForMe(request, env, s) {
+  const ip = clientIp(request);
+  await checkLimits(env, EMAIL_LIMITS(ip, s.email), 'Too many emails sent. Please wait an hour and try again.');
+  await countLimits(env, EMAIL_LIMITS(ip, s.email));
+  await sendLoginLink(env, s.id, s.display_name, s.email);
   return json({ ok: true });
 }
 
@@ -405,6 +417,7 @@ async function route(request, env) {
   const s = await currentSession(request, env);
   if (path === '/api/me' && m === 'GET') return json({ profile: s ? publicProfile(s) : null });
   requireSession(s);
+  if (path === '/api/login/email/me' && m === 'POST') return requestLoginLinkForMe(request, env, s);
   if (path === '/api/me' && m === 'PATCH') return updateMe(request, env, s);
   if (path === '/api/pictures' && m === 'GET') return listPictures(env, s);
   if (path === '/api/pictures' && m === 'POST') return uploadPicture(request, env, s);

@@ -37,6 +37,7 @@ export const api = {
   forgotNumber: (email) => call('POST', '/api/number/forgot', { email }),
   loginNumber: (number, remember) => call('POST', '/api/login/number', { number, remember }),
   emailLink: (email) => call('POST', '/api/login/email', { email }),
+  emailLinkToMe: () => call('POST', '/api/login/email/me'),
   verifyLink: (token) => call('POST', '/api/login/verify', { token }),
   logout: () => call('POST', '/api/logout'),
   updateMe: (fields) => call('PATCH', '/api/me', fields),

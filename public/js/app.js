@@ -258,7 +258,7 @@ function askDelete(p) {
   if (p.serverId && profile?.access !== 'email') {
     // Deleting is kept for email logins, so a guessed number can't wipe someone's pictures.
     d.querySelector('h2').textContent = 'Log in with email to delete';
-    body.textContent = 'You are logged in with your number, which can paint and add photos. To delete a picture, open "Log in with email" in the account panel and use the link we send you.';
+    body.textContent = 'You are logged in with your number, which can paint and add photos. To delete a picture, tap "Email me a login link" in the account panel and open the link we send you.';
     confirm.hidden = true;
     d.querySelector('.cancel').textContent = 'OK';
   } else {
@@ -812,7 +812,8 @@ function renderAccount() {
     $('#who-number').textContent = `No. ${profile.number}`;
     $('#who-access').textContent = profile.access === 'email'
       ? 'Logged in by email: you can change settings and delete pictures.'
-      : 'Logged in with your number: view, paint and take photos. Log in by email to change settings or delete.';
+      : 'Logged in with your number: view, paint and take photos. To change settings or delete, get an email login link below.';
+    $('#upgrade-form').hidden = profile.access === 'email';
     if (profile.hand && profile.hand !== settings.hand) {
       settings.hand = profile.hand;
       document.querySelectorAll('input[name="hand"]').forEach((i) => { i.checked = i.value === settings.hand; });
@@ -851,6 +852,10 @@ form('#create-form', async () => {
 form('#link-form', async () => {
   await api.emailLink($('#link-email').value);
   accountMsg('If that email has a profile, a login link is on its way. Open it on this device.');
+});
+form('#upgrade-form', async () => {
+  await api.emailLinkToMe();
+  accountMsg('A login link is on its way to the email on your profile. Open it on this device.');
 });
 form('#forgot-form', async () => {
   await api.forgotNumber($('#forgot-email').value);

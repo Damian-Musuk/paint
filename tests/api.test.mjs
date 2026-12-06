@@ -89,6 +89,21 @@ test('email login link gives full access, works once', async () => {
   assert.equal((await c.call('GET', '/api/me')).body.profile, null);
 });
 
+test('logged in with a number, a login link goes to the profile email and upgrades access', async () => {
+  const env = fakeEnv();
+  const n = await newProfile(env);
+  const c = client(env);
+  assert.equal((await client(env).call('POST', '/api/login/email/me')).status, 401);
+  await c.call('POST', '/api/login/number', { number: n });
+  const before = env.__outbox.length;
+  assert.equal((await c.call('POST', '/api/login/email/me')).status, 200);
+  assert.equal(env.__outbox.length, before + 1);
+  assert.equal(env.__outbox.at(-1).to, 'a@example.com');
+  const token = tokenFrom(env.__outbox.at(-1));
+  assert.equal((await c.call('POST', '/api/login/verify', { token })).status, 200);
+  assert.equal((await c.call('GET', '/api/me')).body.profile.access, 'email');
+});
+
 test('login link for an unknown email sends nothing but answers the same', async () => {
   const env = fakeEnv();
   const r = await client(env).call('POST', '/api/login/email', { email: 'nobody@example.com' });
