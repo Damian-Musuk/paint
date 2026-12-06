@@ -12,6 +12,8 @@ const CANVAS_SIZE = 1100; // tracing a printed canvas needs its thin lines
 
 // ---------- routing ----------
 function route() {
+  const login = location.hash.match(/^#\/login\/([\w-]+)/);
+  if (login) { finishEmailLogin(login[1]); return; }
   const make = location.hash.startsWith('#/make');
   $('#home').hidden = make;
   $('#make').hidden = !make;
@@ -253,11 +255,19 @@ function askDelete(p) {
   const confirm = d.querySelector('.confirm');
   msg.textContent = '';
   confirm.disabled = false;
-  d.querySelector('h2').textContent = 'Delete this picture?';
-  const photos = p.photoCount ? ` and its ${p.photoCount} progress photo${p.photoCount === 1 ? '' : 's'}` : '';
-  body.textContent = `"${p.name}"${photos} will be deleted. This can't be undone.`;
-  confirm.hidden = false;
-  d.querySelector('.cancel').textContent = 'Keep it';
+  if (p.serverId && profile?.access !== 'email') {
+    // Deleting is kept for email logins, so a guessed number can't wipe someone's pictures.
+    d.querySelector('h2').textContent = 'Log in with email to delete';
+    body.textContent = 'You are logged in with your number, which can paint and add photos. To delete a picture, open "Log in with email" in the account panel and use the link we send you.';
+    confirm.hidden = true;
+    d.querySelector('.cancel').textContent = 'OK';
+  } else {
+    d.querySelector('h2').textContent = 'Delete this picture?';
+    const photos = p.photoCount ? ` and its ${p.photoCount} progress photo${p.photoCount === 1 ? '' : 's'}` : '';
+    body.textContent = `"${p.name}"${photos} will be deleted. This can't be undone.`;
+    confirm.hidden = false;
+    d.querySelector('.cancel').textContent = 'Keep it';
+  }
   d.querySelector('.cancel').onclick = () => d.close();
   confirm.onclick = async () => {
     confirm.disabled = true;
@@ -645,7 +655,7 @@ async function setHand(side) {
   localStorage.setItem('pbn-settings', JSON.stringify(settings));
   document.querySelectorAll('input[name="hand"]').forEach((i) => { i.checked = i.value === side; });
   if (current?.result) renderRing();
-  if (profile) {
+  if (profile?.access === 'email') {
     try { await api.updateMe({ hand: side }); } catch (e) { setStatus(e.message); }
   }
 }
@@ -799,7 +809,10 @@ function renderAccount() {
   $('#remember').checked = IS_QUEST;
   if (profile) {
     $('#who-name').textContent = profile.displayName;
-    $('#who-access').textContent = 'Signed in with email. You can change settings and manage your pictures.';
+    $('#who-number').textContent = `No. ${profile.number}`;
+    $('#who-access').textContent = profile.access === 'email'
+      ? 'Logged in by email: you can change settings and delete pictures.'
+      : 'Logged in with your number: view, paint and take photos. Log in by email to change settings or delete.';
     if (profile.hand && profile.hand !== settings.hand) {
       settings.hand = profile.hand;
       document.querySelectorAll('input[name="hand"]').forEach((i) => { i.checked = i.value === settings.hand; });
@@ -818,37 +831,30 @@ async function refreshProfile() {
 function form(id, handler) {
   $(id).addEventListener('submit', async (e) => {
     e.preventDefault();
-    const btn = e.target.querySelector('button[type="submit"], button:not([type])');
+    const btn = e.target.querySelector('button');
     btn.disabled = true;
     accountMsg('');
     try { await handler(); } catch (err) { accountMsg(err.message, true); } finally { btn.disabled = false; }
   });
 }
-form('#code-form', async () => {
-  await api.verifyLoginCode($('#login-email').value, $('#login-code').value, $('#remember').checked);
-  $('#login-code').value = '';
+form('#number-form', async () => {
+  await api.loginNumber($('#number-input').value, $('#remember').checked);
+  $('#number-input').value = '';
   await refreshProfile();
   location.hash = '#/make';
 });
 form('#create-form', async () => {
-  const email = $('#create-email').value;
   await api.createProfile($('#create-email').value, $('#create-name').value);
-  $('#login-email').value = email;
-  accountMsg('Check your email for a one-time 6-digit code, then enter it above.');
+  accountMsg('Check your email for your 6-digit number, then enter it above.');
   $('#create-form').reset();
 });
-$('#request-code').addEventListener('click', async (e) => {
-  const button = e.currentTarget;
-  button.disabled = true;
-  accountMsg('');
-  try {
-    await api.requestLoginCode($('#login-email').value);
-    accountMsg('If that email has a profile, a sign-in code is on its way.');
-  } catch (err) {
-    accountMsg(err.message, true);
-  } finally {
-    button.disabled = false;
-  }
+form('#link-form', async () => {
+  await api.emailLink($('#link-email').value);
+  accountMsg('If that email has a profile, a login link is on its way. Open it on this device.');
+});
+form('#forgot-form', async () => {
+  await api.forgotNumber($('#forgot-email').value);
+  accountMsg('If that email has a profile, its number is on its way.');
 });
 $('#logout').addEventListener('click', async () => {
   try { await api.logout(); } catch { /* logged out anyway */ }
@@ -859,6 +865,18 @@ $('#logout').addEventListener('click', async () => {
   renderAccount();
   renderList();
 });
+
+async function finishEmailLogin(token) {
+  history.replaceState(null, '', '#/make');
+  route();
+  try {
+    await api.verifyLink(token);
+    await refreshProfile();
+    accountMsg('Logged in.');
+  } catch (e) {
+    accountMsg(e.message, true);
+  }
+}
 
 // ---------- progress photos ----------
 async function renderPhotos() {
@@ -896,7 +914,7 @@ function viewPhoto(ph, when) {
   d.querySelector('img').src = ph.imageUrl;
   d.querySelector('.when').textContent = when;
   const del = d.querySelector('.delete');
-  del.hidden = !profile;
+  del.hidden = profile?.access !== 'email';
   del.onclick = async () => {
     try { await api.deletePhoto(ph.id); d.close(); renderPhotos(); } catch (e) { $('#photo-msg').textContent = e.message; }
   };

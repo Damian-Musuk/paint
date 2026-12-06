@@ -1,17 +1,17 @@
 // API for profiles, pictures and progress photos. Static files in public/ are served by
 // Cloudflare's assets; only /api/* reaches this code.
 import {
-  json, HttpError, now, randomToken, randomId, sha256,
+  json, HttpError, now, randomToken, randomId, randomProfileNumber, sha256,
   normaliseEmail, cleanName, parseCookies, readJson, clientIp,
 } from './lib.js';
-import { sendEmail, loginCodeEmail } from './email.js';
+import { sendEmail, numberEmail, loginEmail } from './email.js';
 import { ensureSchema } from './schema.js';
 
 const COOKIE = 'pbn_session';
 const DAY = 86400;
 const REMEMBER_DAYS = 180;
 const SESSION_HOURS = 12;
-const CODE_MINUTES = 10;
+const LINK_MINUTES = 20;
 const MAX_UPLOAD = 15 * 1024 * 1024;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 
@@ -23,20 +23,23 @@ async function limited(env, key, limit, windowSec) {
 async function count(env, key, windowSec) {
   const t = now();
   await env.DB.prepare(
-    `INSERT INTO rate_limits (key, count, window_start) VALUES (?, 1, ?)
+    `INSERT INTO rate_limits (key, count, window_start) VALUES (?1, 1, ?2)
      ON CONFLICT(key) DO UPDATE SET
-       count = CASE WHEN window_start <= ? - ? THEN 1 ELSE count + 1 END,
-       window_start = CASE WHEN window_start <= ? - ? THEN ? ELSE window_start END`,
-  ).bind(key, t, t, windowSec, t, windowSec, t).run();
+       count = CASE WHEN window_start <= ?2 - ?3 THEN 1 ELSE count + 1 END,
+       window_start = CASE WHEN window_start <= ?2 - ?3 THEN ?2 ELSE window_start END`,
+  ).bind(key, t, windowSec).run();
 }
 
+// Number tries: 5 wrong per device network and per number every 10 minutes, and a
+// site-wide brake if many wrong numbers come in from anywhere.
+const NUMBER_LIMITS = (ip, number) => [
+  [`num-ip:${ip}`, 5, 600],
+  [`num:${number}`, 5, 600],
+  ['num-all', 300, 3600],
+];
 const EMAIL_LIMITS = (ip, email) => [
   [`mail:${email}`, 3, 3600],
   [`mail-ip:${ip}`, 10, 3600],
-];
-const CODE_ATTEMPT_LIMITS = (ip, email) => [
-  [`code-ip:${ip}`, 10, 600],
-  [`code-email:${email}`, 10, 600],
 ];
 async function checkLimits(env, limits, message) {
   for (const [key, limit, windowSec] of limits) {
@@ -62,7 +65,7 @@ async function currentSession(request, env) {
   if (!token) return null;
   const hash = await sha256(token);
   const row = await env.DB.prepare(
-    `SELECT s.kind, s.token_hash, p.id, p.email, p.display_name, p.hand
+    `SELECT s.kind, s.token_hash, p.id, p.number, p.email, p.display_name, p.hand
      FROM sessions s JOIN profiles p ON p.id = s.profile_id
      WHERE s.token_hash = ? AND s.expires_at > ?`,
   ).bind(hash, now()).first();
@@ -73,53 +76,17 @@ function requireSession(session) {
   if (!session) throw new HttpError(401, 'Please log in.');
   return session;
 }
+function requireEmailLogin(session) {
+  requireSession(session);
+  if (session.kind !== 'email') throw new HttpError(403, 'This needs an email login link.', { needs: 'email' });
+  return session;
+}
+
 function publicProfile(s) {
-  return { displayName: s.display_name, hand: s.hand, email: s.email };
+  return { number: s.number, displayName: s.display_name, hand: s.hand, access: s.kind, email: s.kind === 'email' ? s.email : undefined };
 }
 
 // ---------- profiles and login ----------
-function randomLoginCode() {
-  const limit = Math.floor(0x100000000 / 1_000_000) * 1_000_000;
-  let value;
-  do value = crypto.getRandomValues(new Uint32Array(1))[0]; while (value >= limit);
-  return String(value % 1_000_000).padStart(6, '0');
-}
-
-async function loginCodeHash(env, profileId, code) {
-  if (typeof env.LOGIN_CODE_SECRET !== 'string' || env.LOGIN_CODE_SECRET.length < 32) {
-    throw new Error('LOGIN_CODE_SECRET must be configured with at least 32 characters.');
-  }
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(env.LOGIN_CODE_SECRET),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign'],
-  );
-  const digest = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${profileId}:${code}`));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
-}
-
-function hashesMatch(a, b) {
-  if (typeof a !== 'string' || typeof b !== 'string') return false;
-  let difference = a.length ^ b.length;
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    difference |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
-  }
-  return difference === 0;
-}
-
-async function issueLoginCode(env, profile) {
-  const code = randomLoginCode();
-  const expiresAt = now() + CODE_MINUTES * 60;
-  const hash = await loginCodeHash(env, profile.id, code);
-  await env.DB.prepare(
-    `INSERT INTO login_codes (profile_id, code_hash, expires_at) VALUES (?, ?, ?)
-     ON CONFLICT(profile_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at`,
-  ).bind(profile.id, hash, expiresAt).run();
-  await sendEmail(env, { to: profile.email, ...loginCodeEmail(profile.display_name, code) });
-}
-
 async function createProfile(request, env) {
   const body = await readJson(request);
   const email = normaliseEmail(body.email);
@@ -128,59 +95,78 @@ async function createProfile(request, env) {
   await checkLimits(env, EMAIL_LIMITS(ip, email), 'Too many emails sent. Please wait an hour and try again.');
   await countLimits(env, EMAIL_LIMITS(ip, email));
 
-  const existing = await env.DB.prepare('SELECT id, email, display_name FROM profiles WHERE email = ?').bind(email).first();
+  const existing = await env.DB.prepare('SELECT display_name, number FROM profiles WHERE email = ?').bind(email).first();
   if (existing) {
     // Same answer either way, so the form can't be used to find out who has a profile.
-    await issueLoginCode(env, existing);
+    await sendEmail(env, { to: email, ...numberEmail(env, existing.display_name, existing.number) });
     return json({ ok: true });
   }
-  const id = randomId();
-  try {
-    await env.DB.prepare('INSERT INTO profiles (id, number, email, display_name, created_at) VALUES (?, ?, ?, ?, ?)')
-      .bind(id, `retired-${id}`, email, name, now()).run();
-  } catch (e) {
-    if (!/UNIQUE/i.test(String(e.message))) throw e;
-    const raced = await env.DB.prepare('SELECT id, email, display_name FROM profiles WHERE email = ?').bind(email).first();
-    if (!raced) throw e;
-    await issueLoginCode(env, raced);
-    return json({ ok: true });
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const number = randomProfileNumber();
+    try {
+      await env.DB.prepare('INSERT INTO profiles (id, number, email, display_name, created_at) VALUES (?, ?, ?, ?, ?)')
+        .bind(randomId(), number, email, name, now()).run();
+      await sendEmail(env, { to: email, ...numberEmail(env, name, number) });
+      return json({ ok: true });
+    } catch (e) {
+      if (!/UNIQUE/i.test(String(e.message))) throw e;
+      const clash = await env.DB.prepare('SELECT 1 FROM profiles WHERE email = ?').bind(email).first();
+      if (clash) return json({ ok: true }); // two requests raced; the other one sent the email
+    }
   }
-  await issueLoginCode(env, { id, email, display_name: name });
-  return json({ ok: true });
+  throw new HttpError(503, 'Could not create a profile. Please try again.');
 }
 
-async function requestLoginCode(request, env) {
+async function forgotNumber(request, env) {
   const email = normaliseEmail((await readJson(request)).email);
   const ip = clientIp(request);
   await checkLimits(env, EMAIL_LIMITS(ip, email), 'Too many emails sent. Please wait an hour and try again.');
   await countLimits(env, EMAIL_LIMITS(ip, email));
-  const profile = await env.DB.prepare('SELECT id, email, display_name FROM profiles WHERE email = ?').bind(email).first();
-  if (profile) await issueLoginCode(env, profile);
+  const p = await env.DB.prepare('SELECT display_name, number FROM profiles WHERE email = ?').bind(email).first();
+  if (p) await sendEmail(env, { to: email, ...numberEmail(env, p.display_name, p.number) });
   return json({ ok: true });
 }
 
-async function verifyLoginCode(request, env) {
+async function loginWithNumber(request, env) {
   const body = await readJson(request);
-  const email = normaliseEmail(body.email);
-  const code = String(body.code || '');
-  if (!/^\d{6}$/.test(code)) throw new HttpError(400, 'Enter the six-digit code from your email.');
+  const number = String(body.number || '').replace(/\D/g, '');
   const ip = clientIp(request);
-  const limits = CODE_ATTEMPT_LIMITS(ip, email);
-  await checkLimits(env, limits, 'Too many code attempts. Please wait a few minutes and request a new code.');
-  await countLimits(env, limits);
-
-  const profile = await env.DB.prepare('SELECT id FROM profiles WHERE email = ?').bind(email).first();
-  const row = profile && await env.DB.prepare('SELECT code_hash, expires_at FROM login_codes WHERE profile_id = ?')
-    .bind(profile.id).first();
-  const t = now();
-  const hash = profile && await loginCodeHash(env, profile.id, code);
-  if (!row || row.expires_at <= t || !hashesMatch(row.code_hash, hash)) {
-    throw new HttpError(400, 'That code is invalid or expired. Request a new code and try again.');
+  const limits = NUMBER_LIMITS(ip, number);
+  await checkLimits(env, limits, 'Too many wrong numbers. Please wait a few minutes and try again.');
+  const p = number.length === 6 && await env.DB.prepare('SELECT id FROM profiles WHERE number = ?').bind(number).first();
+  if (!p) {
+    await countLimits(env, limits);
+    throw new HttpError(404, `No profile has that number. Go to ${env.SITE_URL.replace(/^https?:\/\//, '')} on your phone or computer to create one.`);
   }
-  const consumed = await env.DB.prepare('DELETE FROM login_codes WHERE profile_id = ? AND code_hash = ? AND expires_at > ? RETURNING profile_id')
-    .bind(profile.id, hash, t).first();
-  if (!consumed) throw new HttpError(400, 'That code is invalid or expired. Request a new code and try again.');
-  const cookie = await startSession(env, profile.id, 'email', !!body.remember);
+  const cookie = await startSession(env, p.id, 'number', !!body.remember);
+  return json({ ok: true }, 200, { 'set-cookie': cookie });
+}
+
+async function requestLoginLink(request, env) {
+  const email = normaliseEmail((await readJson(request)).email);
+  const ip = clientIp(request);
+  await checkLimits(env, EMAIL_LIMITS(ip, email), 'Too many emails sent. Please wait an hour and try again.');
+  await countLimits(env, EMAIL_LIMITS(ip, email));
+  const p = await env.DB.prepare('SELECT id, display_name FROM profiles WHERE email = ?').bind(email).first();
+  if (p) {
+    const token = randomToken();
+    await env.DB.prepare('INSERT INTO login_links (token_hash, profile_id, expires_at) VALUES (?, ?, ?)')
+      .bind(await sha256(token), p.id, now() + LINK_MINUTES * 60).run();
+    // The link opens the page, which then posts the token: email scanners that follow
+    // links don't run the page, so they can't use up the one-time token.
+    await sendEmail(env, { to: email, ...loginEmail(env, p.display_name, `${env.SITE_URL}/#/login/${token}`) });
+  }
+  return json({ ok: true });
+}
+
+async function verifyLoginLink(request, env) {
+  const body = await readJson(request);
+  const hash = await sha256(String(body.token || ''));
+  const t = now();
+  const res = await env.DB.prepare('UPDATE login_links SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING profile_id')
+    .bind(t, hash, t).first();
+  if (!res) throw new HttpError(400, 'This login link has expired or was already used. Please ask for a new one.');
+  const cookie = await startSession(env, res.profile_id, 'email', body.remember !== false);
   return json({ ok: true }, 200, { 'set-cookie': cookie });
 }
 
@@ -191,6 +177,7 @@ async function logout(request, env) {
 }
 
 async function updateMe(request, env, s) {
+  requireEmailLogin(s);
   const body = await readJson(request);
   if (body.hand !== undefined) {
     if (!['left', 'right'].includes(body.hand)) throw new HttpError(400, 'Hand must be left or right.');
@@ -333,7 +320,7 @@ async function putCanvas(request, env, s, id) {
 }
 
 async function deletePicture(env, s, id) {
-  requireSession(s);
+  requireEmailLogin(s);
   const p = await ownPicture(env, s, id);
   const { results } = await env.DB.prepare('SELECT image_key FROM photos WHERE picture_id = ?').bind(p.id).all();
   await env.PICTURES.delete([p.image_key, ...(p.canvas_key ? [p.canvas_key] : []), ...results.map((r) => r.image_key)]);
@@ -365,7 +352,7 @@ async function listPhotos(env, s, pictureId) {
   return json({ photos: results.map(photoOut) });
 }
 
-// Taking progress photos requires a signed-in profile.
+// Taking progress photos counts as painting, so a number login can do it.
 async function addPhoto(request, env, s, pictureId) {
   const p = await ownPicture(env, s, pictureId);
   const { form, file } = await readImageUpload(request);
@@ -389,7 +376,7 @@ async function ownPhoto(env, s, id) {
 }
 
 async function deletePhoto(env, s, id) {
-  requireSession(s);
+  requireEmailLogin(s);
   const f = await ownPhoto(env, s, id);
   await env.PICTURES.delete(f.image_key);
   await env.DB.prepare('DELETE FROM photos WHERE id = ?').bind(f.id).run();
@@ -409,8 +396,10 @@ async function route(request, env) {
   }
 
   if (path === '/api/profiles' && m === 'POST') return createProfile(request, env);
-  if (path === '/api/login/code' && m === 'POST') return requestLoginCode(request, env);
-  if (path === '/api/login/verify' && m === 'POST') return verifyLoginCode(request, env);
+  if (path === '/api/number/forgot' && m === 'POST') return forgotNumber(request, env);
+  if (path === '/api/login/number' && m === 'POST') return loginWithNumber(request, env);
+  if (path === '/api/login/email' && m === 'POST') return requestLoginLink(request, env);
+  if (path === '/api/login/verify' && m === 'POST') return verifyLoginLink(request, env);
   if (path === '/api/logout' && m === 'POST') return logout(request, env);
 
   const s = await currentSession(request, env);

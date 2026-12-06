@@ -16,14 +16,14 @@ Phase 1, testable on any computer:
 
 Phase 2, profiles:
 
-- Create a profile with an email and display name; the site emails a one-time 6-digit sign-in code
-- Request a fresh email code for every login (Quest: "Remember me on this headset"); codes expire after 10 minutes and work once
-- Every verified login has full access to settings, pictures and progress photos
-- Request a new code with your email whenever you need to recover account access
+- Create a profile with an email and display name; the site emails a random 6-digit number
+- Log in with the number (Quest: "Remember me on this headset") for viewing, painting and photos
+- Log in with an emailed link for full access: settings, deleting
+- Forgotten number: enter the email and it is sent again
 - Pictures, colour count, colour order, last colour and status are saved to the profile
 - Pictures grouped into In progress, Ready to start and Completed
 - **Progress photos** of the real canvas: take one with the camera (phone, computer, or the Quest browser once the site is allowed "Headset cameras"), or upload one
-- Code requests are limited per email and network; verification attempts are limited per email and network
+- Number guessing is limited: 5 wrong tries per network and per number every 10 minutes, plus a site-wide brake
 
 Phase 3, Quest VR (Quest Browser, passthrough, hand tracking or controllers):
 
@@ -67,7 +67,7 @@ The paint curves in `mixing.js` are estimates for typical student acrylics; exac
 
 ## Run locally
 
-`npm run dev` (Cloudflare's `wrangler dev`, with a local database and storage). Set a random `LOGIN_CODE_SECRET` of at least 32 characters in `.dev.vars` for local development (for example, generate one with `openssl rand -hex 32`). Without `RESEND_API_KEY`, emails are printed in the terminal instead of sent, so you can copy the one-time code from there.
+`npm run dev` (Cloudflare's `wrangler dev`, with a local database and storage). Without `RESEND_API_KEY`, emails are printed in the terminal instead of sent, so you can copy the number or login link from there.
 
 The picture maker alone also runs from any static server pointed at `public/`.
 
@@ -81,4 +81,4 @@ npm test
 
 The repository is connected to Cloudflare Workers Builds, so every push to `main` deploys. The `paint` D1 database is linked by its id in `wrangler.jsonc`; the deploy creates the `paint-pictures` R2 bucket if it is missing, and the Worker creates its tables on its first request.
 
-Email needs a free [Resend](https://resend.com) account, the `damian-mus.uk` domain verified there, and `RESEND_API_KEY` added as a secret on the Worker (Cloudflare dashboard: Workers > paint > Settings > Variables and Secrets, or `npx wrangler secret put RESEND_API_KEY`). Add a separate random `LOGIN_CODE_SECRET` (at least 32 characters) the same way; it is used to HMAC login codes before they are stored. Until `RESEND_API_KEY` is set, emails are only written to the Worker's logs (Workers > paint > Logs).
+Email needs one more step: make a free [Resend](https://resend.com) account, verify the `damian-mus.uk` domain there, and add `RESEND_API_KEY` as a secret on the Worker (Cloudflare dashboard: Workers > paint > Settings > Variables and Secrets, or `npx wrangler secret put RESEND_API_KEY`). Until then, emails are only written to the Worker's logs (Workers > paint > Logs).

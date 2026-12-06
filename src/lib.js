@@ -26,6 +26,14 @@ export function randomId() {
   return randomToken(12);
 }
 
+// Uniform random number 100000-999999, so it always reads as six digits.
+export function randomProfileNumber() {
+  const limit = Math.floor(0xffffffff / 900000) * 900000;
+  let v;
+  do v = crypto.getRandomValues(new Uint32Array(1))[0]; while (v >= limit);
+  return String(100000 + (v % 900000));
+}
+
 export async function sha256(text) {
   const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
   return [...new Uint8Array(d)].map((x) => x.toString(16).padStart(2, '0')).join('');
