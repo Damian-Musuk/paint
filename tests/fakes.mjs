@@ -50,7 +50,6 @@ export function fakeEnv() {
     ASSETS: { fetch: async () => new Response('asset') },
     SITE_URL: 'https://paint.example',
     EMAIL_FROM: 'test@example.com',
-    LOGIN_CODE_SECRET: 'test-secret-that-is-at-least-32-characters-long',
     __outbox: [],
   };
 }

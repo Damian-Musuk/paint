@@ -1,4 +1,4 @@
-// Sends one-time login codes. Uses Resend's HTTP API when RESEND_API_KEY is
+// Sends the profile number and login links. Uses Resend's HTTP API when RESEND_API_KEY is
 // set; otherwise logs the email (local development and tests), so nothing is lost silently.
 
 export async function sendEmail(env, { to, subject, text }) {
@@ -15,15 +15,28 @@ export async function sendEmail(env, { to, subject, text }) {
   if (!res.ok) throw new Error(`Email failed: ${res.status} ${await res.text()}`);
 }
 
-export function loginCodeEmail(name, code) {
+export function numberEmail(env, name, number) {
   return {
-    subject: 'Your AR Paint by Numbers sign-in code',
+    subject: `Your AR Paint by Numbers number: ${number}`,
     text: `Hi ${name},
 
-Your one-time sign-in code is ${code}.
+Your profile number is ${number}.
 
-Enter it on the AR Paint by Numbers website. It expires in 10 minutes and can only be used once.
+Enter it in the Quest at ${env.SITE_URL} to load your pictures. Keep it to yourself: anyone with it can see and paint your pictures, though only you can change settings, delete or share.
 
-If you didn't ask for this code, you can ignore this email.`,
+Forgotten it? Enter your email on the website and we'll send it again.`,
+  };
+}
+
+export function loginEmail(env, name, link) {
+  return {
+    subject: 'Your AR Paint by Numbers login link',
+    text: `Hi ${name},
+
+Open this link to log in on the device you asked from. It works once, within 20 minutes:
+
+${link}
+
+If you didn't ask for this, you can ignore this email.`,
   };
 }
