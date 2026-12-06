@@ -32,6 +32,7 @@ Phase 3, Quest VR (Quest Browser, passthrough, hand tracking or controllers):
 - A panel of numbered colours sits beside the canvas on the palette-hand side; tap one with a fingertip and its areas light up on the real canvas while the rest dims. The recipe shows under the canvas, with Outlines and Dim others switches
 - The number chosen in VR is saved as the picture's last colour, and the picture moves to In progress
 - **Use a kit's colour key**: for a store-bought kit, crop its reference picture to the painted area and tap the key's swatches in order. The picture is then split into exactly the kit's colours with the kit's numbers, so highlights match the printed canvas
+- **Import a kit you own**: choose the photo of the kit's colour scheme (the printed picture with its numbered swatches), mark the swatches, then add a photo of the blank printed canvas and drag its four corners into place. The canvas lines are traced (`public/js/lib/canvasimport.js`), so every printed area becomes one area with its own outline, and each area takes the kit number nearest its colour in the scheme. The scheme is fitted to the canvas automatically (overall scale and shift, then a small local shift per part of the picture). Where a number comes out wrong, **Fix numbers** lets you pick the right number and tap the area; fixes are saved with the kit. The canvas photo is stored in R2 (`PUT/GET /api/pictures/:id/canvas`).
 
 The picture maker still works without logging in; pictures then stay on the device, and are saved to the profile on login.
 

@@ -4,7 +4,7 @@
 //    bottom-left) with a fingertip and hold still, or press the trigger with a controller.
 // 2. Paint: tap a number on the panel beside the canvas; its areas light up on the
 //    real canvas and the rest dims. The recipe shows under the canvas.
-import { rectFromCorners, poke, makeDwell, distance } from './lib/xrmath.js';
+import { rectFromCorners, poke, makeDwell, distance, cornerProblem } from './lib/xrmath.js';
 
 let THREE = null;
 const CORNERS = ['top-left', 'top-right', 'bottom-right', 'bottom-left'];
@@ -188,7 +188,7 @@ export async function startVR(opts) {
       c.font = '700 44px system-ui, sans-serif';
       c.fillText(i < 4 ? `Line up: corner ${i + 1} of 4` : 'Check the corners', pad, pad);
       c.font = '32px system-ui, sans-serif';
-      const text = state.warning || (i < 4
+      const text = state.warning || state.hint || (i < 4
         ? `Touch the ${CORNERS[i].toUpperCase()} corner of the canvas with a fingertip and hold still, or point a controller there and pull the trigger.`
         : '');
       wrap(c, text, W - pad * 2).slice(0, 3).forEach((l, k) => c.fillText(l, pad, pad + 64 + k * 40));
@@ -305,6 +305,15 @@ export async function startVR(opts) {
   function addCorner(p) {
     if (state.corners.length >= 4) return;
     if (state.corners.some((q) => distance(q, p) < 0.05)) return; // the same corner twice
+    const problem = cornerProblem(state.corners, p);
+    if (problem) {
+      // Not counted: say why, and wait for a better touch.
+      state.hint = `${problem} Touch the ${CORNERS[state.corners.length]} corner again.`;
+      dwell.reset();
+      info.redraw();
+      return;
+    }
+    state.hint = '';
     state.corners.push(p);
     opts.click?.();
     const m = new THREE.Mesh(new THREE.SphereGeometry(0.006), new THREE.MeshBasicMaterial({ color: 0xe0482c }));
@@ -319,6 +328,7 @@ export async function startVR(opts) {
     state.corners.pop();
     markers.remove(markers.children.at(-1));
     state.warning = '';
+    state.hint = '';
     dwell.reset();
     info.redraw();
   }
@@ -351,6 +361,7 @@ export async function startVR(opts) {
   function realign() {
     state.mode = 'align';
     state.corners = [];
+    state.hint = '';
     markers.clear();
     markers.visible = true;
     overlay.visible = false;

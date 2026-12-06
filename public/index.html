@@ -84,6 +84,8 @@
         <span>Choose one or several, or drop them here</span>
       </label>
       <button class="link" id="sample">Or try a sample picture</button>
+      <button class="link" id="import-kit">Or import a kit you own</button>
+      <input type="file" id="kit-file" accept="image/*" hidden>
       <ul id="pictures" class="pictures" aria-label="Your pictures"></ul>
       <p class="note" id="local-note">Pictures stay on this device until you log in. With a profile they are saved and appear in the Quest.</p>
     </aside>
@@ -97,6 +99,8 @@
         <button id="enter-vr" class="primary" hidden>Paint in VR</button>
         <button id="edit-order">Edit colour order</button>
         <button id="kit-button">Use a kit's colour key</button>
+        <button id="canvas-button" hidden>Add the printed canvas</button>
+        <button id="fix-button" hidden aria-pressed="false">Fix numbers</button>
         <button id="kit-off" class="link" hidden>Stop using kit colours</button>
         <label class="status-pick" id="status-pick" hidden>
           <span>Status</span>
@@ -177,6 +181,23 @@
       <span class="spacer"></span>
       <button id="kit-cancel">Cancel</button>
       <button id="kit-done" class="primary">Done</button>
+    </div>
+  </dialog>
+
+  <dialog id="canvas-dialog" class="kit">
+    <h2>Add the printed canvas</h2>
+    <p id="canvas-step">Take or choose a photo of the blank printed canvas: straight on, in even light, with all four corners in view. Its lines become the areas, so they match your canvas exactly.</p>
+    <label class="upload" id="canvas-pick">
+      <input type="file" id="canvas-file" accept="image/*" hidden>
+      <strong>Choose the canvas photo</strong>
+      <span>The colour scheme picture gives each area its number</span>
+    </label>
+    <canvas id="corner-canvas" hidden></canvas>
+    <div class="dialog-actions">
+      <button id="canvas-other" hidden>Choose another photo</button>
+      <span class="spacer"></span>
+      <button id="canvas-cancel">Cancel</button>
+      <button id="canvas-done" class="primary" disabled>Done</button>
     </div>
   </dialog>
 

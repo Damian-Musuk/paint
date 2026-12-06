@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rectFromCorners, poke, makeDwell } from '../public/js/lib/xrmath.js';
+import { rectFromCorners, poke, makeDwell, cornerProblem } from '../public/js/lib/xrmath.js';
 
 const close = (a, b, eps = 1e-3) => a.every((v, i) => Math.abs(v - b[i]) < eps);
 
@@ -50,4 +50,20 @@ test('dwell: holding still for 0.9 s captures the point', () => {
   assert.equal(d.update([0.03, 0, 0], 600).held, false, 'moved: starts again');
   assert.equal(d.update([0.031, 0, 0], 1400).held, false);
   assert.equal(d.update([0.031, 0, 0], 1510).held, true);
+});
+
+test('cornerProblem: good corners pass, stray holds are refused', () => {
+  // A 40 x 50 cm canvas standing upright 60 cm in front, slightly turned.
+  const c = Math.cos(0.3), s = Math.sin(0.3);
+  const at = (x, y) => [x * c, 1.2 + y, -0.6 + x * s];
+  const tl = at(-0.2, 0.25), tr = at(0.2, 0.25), br = at(0.2, -0.25), bl = at(-0.2, -0.25);
+  assert.equal(cornerProblem([], tl), '');
+  assert.equal(cornerProblem([tl], tr), '');
+  assert.equal(cornerProblem([tl, tr], br), '');
+  assert.equal(cornerProblem([tl, tr, br], [bl[0] + 0.02, bl[1], bl[2]]), '');
+  // A resting hand near the lap, or a hold beside the last corner.
+  assert.match(cornerProblem([tl], [0, 0.8, -0.3]), /level/);
+  assert.match(cornerProblem([tl], [tl[0] + 0.03, tl[1], tl[2]]), /too close/);
+  assert.match(cornerProblem([tl, tr], [tr[0], tr[1] + 0.3, tr[2]]), /straight down|below/);
+  assert.match(cornerProblem([tl, tr, br], [bl[0] + 0.2, bl[1], bl[2]]), /cm from where/);
 });
